@@ -1043,6 +1043,9 @@ def fit_report():
     f['rear_flare_gap'] = (float(ZU - REACH_IN - (REAR_AXLE[1] + FIT['radius']))
                            if REAR and FIT['outer_x'] > XB_R - 3.0 else None)
     f['front_wheel'] = FRONT_AXLE.tolist(); f['rear_wheel'] = REAR_AXLE.tolist()
+    # the ground under each axle, for the 3D view: at the bottom of the tyres (3 mm up for the tyre's squash), so
+    # it follows the tyre size and ride height
+    f['ground'] = [float(FRONT_AXLE[1] - FIT['radius'] + 3.0), float(REAR_AXLE[1] - FIT['radius'] + 3.0)]
     f['top_gap_front_stock'] = float(front.P[:, 1].max() - (FRONT_WHEEL[1] + R0))
     f['top_gap_rear_stock'] = float(R_EDGE_Z - (REAR_WHEEL[1] + R0))
     return {k: (round(v, 1) if isinstance(v, float) else v) for k, v in f.items()}

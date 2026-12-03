@@ -443,9 +443,14 @@ const viewer = (() => {
         wheelGroup.add(p);
       }
     }
-    // the truck sits higher (or lower) on different tyres: move the floor instead of the truck
-    const zf = -fit.dr;
-    floor.position.z = zf - 0.5; shadow.position.z = zf;
+    // the truck sits higher (or lower) on different tyres and ride heights: move the floor instead of the
+    // truck, tilted to touch both axles' tyres when the front and rear ride heights differ
+    const [gF, gR] = fit.ground || [fit.front_wheel[1] - fit.radius + 3, fit.rear_wheel[1] - fit.radius + 3];
+    const yF = fit.front_wheel[0], yR = fit.rear_wheel[0];
+    const tilt = Math.atan2(gR - gF, yR - yF);
+    const z0 = gF - yF * Math.tan(tilt);            // floor height under y = 0, where the floor is centred
+    floor.rotation.x = tilt; floor.position.z = z0 - 0.5 / Math.cos(tilt);
+    shadow.rotation.x = tilt; shadow.position.z = z0;
   }
 
   function setFlares(parts, values) {

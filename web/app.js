@@ -505,7 +505,7 @@ const viewer = (() => {
     const url = canvas.toDataURL('image/png');
     scene.background = bg; return url;
   }
-  return { setBody, setFlares, setWheels, setPaint, setFinish, go, snapshot, camera, controls };
+  return { setBody, setFlares, setWheels, setPaint, setFinish, go, snapshot, camera, controls, scene };
 })();
 
 // ------------------------------------------------------------------ cross-section editor

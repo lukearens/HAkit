@@ -13,12 +13,13 @@ turned to their best printing side and laid out on plates.
 - **Fitted to the truck.** Everything is measured from a 3D scan of an HA4:
   - The front flares follow the wheel arch, then turn forward along the bottom of the door.
   - The rear flares follow the metal edge of the opening and stay under a bed side folded out flat.
-  - The bumper lip follows the bottom edge of the bumper round the front corners.
-- **An OEM-style seam.** The bumper lip and the front flare meet on the door's front shut line at full size,
-  with an even gap like the truck's own panel gaps. The lip and the flare's run along the door hang below the door
-  opening, so the door swings clear above them.
+  - The bumper lip hangs under the bumper, round the front corners.
+- **Under-lip that the flares sweep into.** The bumper lip mounts underneath the bumper on a tab, with its top
+  flush with the bumper's bottom edge. Along the side it runs on back under the door, and the front flares come
+  down the front of the arch and sweep onto it. The top of the lip stays a few mm below the bottom of the door,
+  so the door never touches it. Turn the lip off and the front flares end at the bottom of the arch instead.
 
-  ![The seam on the door shut line](docs/seam.png)
+  ![The front flare sweeping onto the under-lip](docs/seam.png)
 - **Wheels and tyres.** Enter tyre width, aspect ratio, wheel diameter, wheel width, offset (ET) and spacer
   thickness. The tyres are drawn on the truck, and the app tells you:
   - how far the flares cover the tyre (or how far it pokes out);
@@ -53,7 +54,7 @@ printer settings.
    - round handles: the curve;
    - diamond: how far it stands out, and how far the lip hangs into the opening.
 2. **Wheels & tyres:** enter your setup and check the coverage readout.
-3. **Bumper lip:** set the gap where the lip meets the flare.
+3. **Bumper lip:** turn it on or off, and set the gap under the door and the mounting tab.
 4. **Make print files:** choose the printer, filament and which parts to make. You get one 3MF per flare (and one
    for the lip) in the `3mf` folder. Open them in Bambu Studio and print.
 

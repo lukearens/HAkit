@@ -55,13 +55,15 @@ GROUPS = [
         dict(name='END_ABOVE_EDGE', label='Rear ends above body edge', unit='mm', kind='slider', default=0.0, min=0, max=80, step=1,
              help='Where the back end of each front flare and the rear legs stop, above the bottom edge of the body.'),
     ]},
-    {'id': 'lip', 'title': 'Bumper lip', 'icon': 'lip', 'note': 'A lower lip along the front bumper with the same profile. '
-     'The front flares turn forward along the bottom of the door to meet it.', 'controls': [
+    {'id': 'lip', 'title': 'Bumper lip', 'icon': 'lip', 'note': 'An under-lip below the front bumper with the same profile. '
+     'It runs back under the door and the front flares sweep down onto it.', 'controls': [
         dict(name='FRONT_LIP', label='Bumper lip', kind='toggle', default=1,
-             help='Add the bumper lip and run the front flares along the bottom of the door.'),
-        dict(name='SEAM_GAP', label='Seam gap', unit='mm', kind='slider', default=3.0, min=1.5, max=8, step=0.5,
-             help="The lip and the flare meet on the door's front shut line at full size with this gap, like the truck's own panel gaps. "
-                  "Both sit below the door opening, so the door swings clear above them."),
+             help='Add the under-lip. Off: the front flares end at the bottom of the arch instead.'),
+        dict(name='SEAM_GAP', label='Gap under the door', unit='mm', kind='slider', default=3.0, min=1.5, max=8, step=0.5,
+             help='The top of the lip stays this far below the bottom of the door, so the door never touches it. '
+                  'The flare on the door finishes on top of the lip with the same gap.'),
+        dict(name='LIP_TAB', label='Mounting tab', unit='mm', kind='slider', default=30.0, min=20, max=45, step=1,
+             help='How far the tab on top of the lip reaches in under the bumper. Clips go up through it into the bumper.'),
         dict(name='F_CORNER', label='Door corner radius', unit='mm', kind='slider', default=60.0, min=40, max=120, step=1,
              help='Roundness where the front flare turns forward along the bottom of the door.'),
     ]},

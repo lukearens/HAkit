@@ -8,3 +8,4 @@ __pycache__/
 examples/
 docs/old/
 .claude/
+renders/

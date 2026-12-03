@@ -41,10 +41,10 @@ R_CORNER      = 60.0   # corner radius between top and legs
 R_FOLD_CLEAR  = 8.0    # clearance under a bed side folded out flat
 R_SEGMENTS    = 1      # minimum printed pieces per rear flare
 # --- front bumper lip ---
-FRONT_LIP     = 1      # 1 = lower lip on the front bumper (same profile), and the front flares run forward along the
-                       #     bottom of the door to meet it
-SEAM_GAP      = 3.0    # the lip and the flare meet at the door's front shut line with this gap, full size on both
-                       #     sides like a panel gap (both sit below the door opening, so nothing swings there)
+FRONT_LIP     = 1      # 1 = an under-lip below the front bumper (same profile, on a tab under the bumper). It runs on
+                       #     back under the door, and the front flares sweep down into it there
+SEAM_GAP      = 3.0    # level gap between the flare on the door and the lip that runs on under it
+LIP_TAB       = 30.0   # how far the lip's mounting tab reaches in under the bumper
 F_CORNER      = 60.0   # corner radius where the front flare turns forward along the bottom of the door
 # --- wheels and tyres (stock HA3/HA4: 145R12 = 145/80R12 on 12 x 3.5 ET40, 4 x 100) ---
 TYRE_W        = 145.0  # tyre section width, mm (the 145 in 145/80R12)
@@ -355,11 +355,23 @@ if FRONT_LIP:
     if a1_ > a0_: a1_ -= 2*np.pi
     narc = max(8, int(Rc*abs(a1_ - a0_)/2.5))
     arcp = np.array([C_ + Rc*np.array([np.cos(q), np.sin(q)]) for q in np.linspace(a0_, a1_, narc)[1:]])
-    y_end = DOOR_FRONT_Y + SEAM_GAP/2
-    if arcp[-1, 0] - y_end < 20:
+    # Along the run the profile sweeps down below the door into the under-lip. The level plane at the bottom of the
+    # door splits it: above is the flare's piece on the door, below (SEAM_GAP lower) the lip's, which is fixed.
+    # Everything on the door is above everything fixed, so the door swings clear, and nothing meets the door's
+    # front shut line. The flare's front end finishes on top of the lip, behind the shut line.
+    S_B_FULL = float(front_profile.outer[0, 0])
+    DROP_FULL = S_B_FULL + SEAM_GAP                   # the lip's top is SEAM_GAP below the door
+    RUN_Y0, RUN_Y1 = float(arcp[-1, 0]), DOOR_FRONT_Y + 25.0
+    if RUN_Y0 - RUN_Y1 < 80:
         sys.exit('The door-bottom run is too short - make the door-bottom corner smaller.')
+    def run_drop(y):
+        u = np.clip((RUN_Y0 - np.asarray(y, float)) / (RUN_Y0 - RUN_Y1), 0, 1)
+        return DROP_FULL*u*u*u*(u*(6*u - 15) + 10)
+    _yy = np.linspace(RUN_Y0, RUN_Y1, 4000)
+    y_end = float(_yy[np.argmax(run_drop(_yy) >= S_B_FULL - 8.0)])   # the door piece ends here, 8 mm tall (no thin tip)
     nrun = int((arcp[-1, 0] - y_end)/2.5)
-    runp = np.c_[np.linspace(arcp[-1, 0], y_end, nrun + 1)[1:], np.full(nrun, Zb)]
+    _ry = np.linspace(arcp[-1, 0], y_end, nrun + 1)[1:]
+    runp = np.c_[_ry, Zb - run_drop(_ry)]
     n_arc = (C_ - arcp); n_arc /= np.linalg.norm(n_arc, axis=1, keepdims=True)
     n_run = np.tile([0.0, 1.0], (nrun, 1))
     # body plane: from the arch's value round the corner to the flat door side
@@ -684,6 +696,9 @@ if tapF[max(I_LO - 8, 0)] < 1 - 1e-9:
     sys.exit('The end taper reaches the door line - shorten "End taper length".')
 _door_clear = 25.0
 ok_front = (tapF >= 1 - 1e-9) & ((front.arc < front.arc[I_LO] - _door_clear) | (front.arc > front.arc[I_HI] + _door_clear))
+if FRONT_LIP:   # along the run, only where the clip hole is still on the door's piece (above the bottom of the door)
+    _run = np.arange(len(front.P)) >= I_RUN
+    ok_front &= ~_run | (front.P[:, 1] + CLIP_S - HOLE_D/2 - 3 >= Zb)
 _ease_sweeps = {}
 def _inset_sweep(c):
     """The flare's outer shape shrunk by c mm, around the door line (for rounding over the joint edges)."""
@@ -730,9 +745,13 @@ def door_cut_line():
 # tools/measure_lip.py measured it from the scan: per station the face at the bottom edge, its outward normal,
 # the height of the edge and the lean of the face over the mounting zone.
 lip, NSL = None, 0
+LIP_FLUSH_AT = 30.0     # the lip's top is flush with the bumper's bottom edge from this far in front of the door
 if FRONT_LIP:
+    # An under-lip: the profile hangs below the bumper's bottom edge (its top flush with the edge, its face carrying
+    # the bumper face on down and out), held by a tab under the bumper. Round the corner and along the side it
+    # steps down SEAM_GAP to pass under the door, then runs on back under the door and sweeps up into the flare.
     LP = np.load(os.path.join(HERE, 'lip.npy'))           # px, py, nx, ny, edge z, lean
-    _y_end = DOOR_FRONT_Y - SEAM_GAP/2
+    _y_end = DOOR_FRONT_Y
     _past = np.where(LP[:, 1] > _y_end)[0]
     L2 = LP[:_past[0]] if len(_past) else LP.copy()
     if len(_past):
@@ -745,24 +764,53 @@ if FRONT_LIP:
     P3L = np.c_[L2[:, 0], L2[:, 1], L2[:, 4]]
     S3L = np.c_[_k[:, None]*_n, np.ones(len(L2))]; S3L /= np.linalg.norm(S3L, axis=1, keepdims=True)
     W3L = np.c_[_n, -_k]; W3L /= np.linalg.norm(W3L, axis=1, keepdims=True)
-    lip = Sweep3(P3L, S3L, W3L, None, taper_ends=(False, False))
-    # line the lip's end up with the flare across the seam: the bumper face sits ~1 mm inside the door skin and its
-    # bottom edge ~1 mm higher, so over the blend the lip's outer surface is eased out and its edge down to match
-    _u = smoothstep(1 - (lip.arc[-1] - lip.arc) / SEAM_ALIGN)
-    P3L[:, 2] += _u*(DOOR_BOTTOM_EDGE_Z - P3L[-1, 2])
-    # and its end is squared off to the flare's end (profile upright, straight out from the door) so the gap is the
-    # same width all round the profile, like a panel gap
+    _arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P3L[:, :2], axis=0), axis=1))]
+    _d = _arc[-1] - _arc                                  # distance in front of the door
+    # towards the door: line the lip up with the flare's run (the bumper face is ~1 mm inside the door skin),
+    # stand the profile upright, and drop its top from the bumper edge to SEAM_GAP under the door
+    _u = smoothstep(np.clip(1 - (_d - LIP_FLUSH_AT) / SEAM_ALIGN, 0, 1))
+    _top = (1 - _u)*P3L[:, 2] + _u*(Zb - SEAM_GAP)
+    P3L[:, 2] = _top - S_B_FULL
     _S0 = np.array([0.0, 0.0, 1.0]); _W0 = np.array([np.sign(_n[-1, 0]) or 1.0, 0.0, 0.0])
     S3L = (1 - _u)[:, None]*S3L + _u[:, None]*_S0; S3L /= np.linalg.norm(S3L, axis=1, keepdims=True)
     W3L = (1 - _u)[:, None]*W3L + _u[:, None]*_W0; W3L /= np.linalg.norm(W3L, axis=1, keepdims=True)
-    lip.S3, lip.W3 = S3L, W3L
-    lip.wstretch = _u*max(DOOR_SIDE_X - P3L[-1, 0], 0.0)
+    _ws = _u*max(DOOR_SIDE_X - P3L[-1, 0], 0.0)
+    NSL_B = len(P3L)                                       # stations under the bumper
+    # on back under the door, exactly under the flare's run, to where the run starts
+    _ey = np.arange(DOOR_FRONT_Y + 2.5, RUN_Y0 - SEAM_GAP, 2.5)
+    P3L = np.vstack([P3L, np.c_[np.full(len(_ey), P3L[-1, 0]), _ey, Zb - run_drop(_ey)]])
+    S3L = np.vstack([S3L, np.tile(_S0, (len(_ey), 1))]); W3L = np.vstack([W3L, np.tile(_W0, (len(_ey), 1))])
+    _ws = np.r_[_ws, np.full(len(_ey), _ws[-1])]
+    lip = Sweep3(P3L, S3L, W3L, None, taper_ends=(False, False))
+    lip.wstretch = _ws
     tapL = lip.taper()
     lip.profs = [fp(t) for t in tapL]
     NSL = len(P3L)
-    lip_ok = tapL >= 1 - 1e-9
+    lip_ok = np.zeros(NSL, bool)                           # no clips in the foot: it mounts on the tab
+    # The tab: a plate from the top of the lip in under the bumper, sloping with the underside (the scan: ~1 in 5
+    # down, going in, from ~10 mm behind the face). Clip holes go up through it into the bumper.
+    _tt, _ts = THK + 1.0, 0.25
+    _st = S_B_FULL - 0.8
+    TAB_PROF = np.array([(_st, 2.0), (_st, -10.0), (_st - _ts*(LIP_TAB - 10), -LIP_TAB),
+                         (_st - _ts*(LIP_TAB - 10) - _tt, -LIP_TAB), (_st - _tt, -10.0), (_st - _tt, 2.0)])
+    if FLIP: TAB_PROF = TAB_PROF[::-1]
+    I_TAB = int(np.searchsorted(-_d, -(LIP_FLUSH_AT + 10)))   # the tab stops where the lip steps down for the door
+    I_TAB = min(I_TAB, NSL_B - 1)
+    lip_tab = Sweep3(P3L, S3L, W3L, [TAB_PROF]*NSL, taper_ends=(False, False))
+    TAB_HOLE_W = -(LIP_TAB + 10)/2
+    _ha = np.arange(60.0, lip.arc[I_TAB] - 30, 130.0)
+    TAB_HOLES = [int(np.searchsorted(lip.arc, a_)) for a_ in _ha]
 def lip_post(T, a, b):
-    T = apply_fixings(T, [ic for ic in POCKETS.get('lip', []) if a < ic < b], lip)
+    m = _tris_to_manifold(T)
+    if a < I_TAB:
+        m = m + _tris_to_manifold(lip_tab.build(a, min(b, I_TAB)))
+        for ic in TAB_HOLES:
+            if a + 4 < ic < b - 4 and lip.arc[ic] - lip.arc[a] > 12 and lip.arc[b] - lip.arc[ic] > 12:
+                O = P3L[ic] + (S_B_FULL - 12.0)*S3L[ic] + TAB_HOLE_W*W3L[ic]
+                m = m - mf.Manifold.cylinder(20.0, HOLE_D/2, HOLE_D/2, 40).transform(np.c_[axis_frame(S3L[ic]), O])
+    T = _from_manifold(m)
+    if b > NSL_B - 20:
+        T = level_cut(T, keep='below')
     return T
 
 # ======================= printers =======================
@@ -943,8 +991,22 @@ def front_post(side):
         T = apply_fixings(T, [ic for ic in POCKETS.get('front_' + side, []) if a < ic < b], front)
         if (side == 'body' and b == I_HI) or (side == 'door' and a == I_LO):
             T = door_trim(T, side)
+        if side == 'door' and FRONT_LIP and b > I_RUN:
+            T = level_cut(T, keep='above')
         return T
     return post
+def level_cut(T, keep):
+    """Split along the door run at the bottom of the door: the flare keeps what is above, the lip what is below."""
+    m = _tris_to_manifold(T)
+    if keep == 'above':   # ahead of where the run starts, nothing below the bottom of the door
+        box = mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, RUN_Y0 - 4000, Zb - 2000])
+    else:                 # from just in front of the shut line back, nothing above SEAM_GAP under the door
+        box = mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, DOOR_FRONT_Y - LIP_FLUSH_AT, Zb - SEAM_GAP])
+    parts = sorted((m - box).decompose(), key=lambda q: -q.volume())
+    keep_ = [q for q in parts if q.volume() > 0.25*parts[0].volume()]   # cutting through the open shell can leave
+    out = keep_[0]                                                          # a loose stub of the foot: drop it
+    for q in keep_[1:]: out = out + q
+    return _from_manifold(out)
 def rear_post(T, a, b):
     return apply_fixings(T, [ic for ic in POCKETS.get('rear', []) if a < ic < b], rear)
 
@@ -1075,9 +1137,8 @@ if want_lip:
     pl, cl = split_run(lip, 0, NSL - 1, 'Bumper lip', pocket_choice('lip', lip, lip_ok), post=lip_post)
     n_pk = len(POCKETS.get('lip', []))
     print(f'BUMPER LIP: {len(pl)} pieces per half, from the middle of the front round the corner, '
-          f'meeting the flare at the door seam (full profile on both sides of a {SEAM_GAP:g} mm gap); ' +
-          (f'{n_pk} clip holes per half in the mounting foot + tape' if n_pk and MOUNT == 1 else
-           f'{n_pk} bolt pockets per half' if n_pk else 'no fixings (tape only)'))
+          f'hanging under the bumper on a {LIP_TAB:g} mm tab ({len(TAB_HOLES)} holes per half up into the bumper + tape), '
+          f'then on back under the door ({SEAM_GAP:g} mm below it), where the flare sweeps down into it')
     for i, (P, info) in enumerate(pl):
         print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}')
     per_wheel['FRONT_LIP'] = ([(f'Bumper lip right piece {i+1} of {len(pl)}', P) for i, (P, _) in enumerate(pl)] +

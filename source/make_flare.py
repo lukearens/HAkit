@@ -53,6 +53,8 @@ RIM_D         = 12.0   # wheel diameter, inches
 RIM_W         = 3.5    # wheel width, inches
 RIM_ET        = 40.0   # wheel offset ET, mm (+ = mounting face towards the outside of the wheel)
 SPACER        = 0.0    # wheel spacer thickness, mm (pushes the wheel out by this much)
+LIFT_F        = 0.0    # front ride height vs the scan, mm: + = the body sits higher on the front wheels (more room above)
+LIFT_R        = 0.0    # rear ride height vs the scan, mm (the scan's truck sits low at the back; 4WD trucks sit higher)
 # --- printing ---
 PRINTER       = 0      # 0 = Bambu Lab P2S, 1 = H2C, 2 = H3C
 MATERIAL      = 0      # 0 = PETG HF (change filament in Bambu Studio if you want another)
@@ -1026,13 +1028,18 @@ def rear_post(T, a, b):
     return T
 
 # ======================= tyre fitment against the flares =======================
+FRONT_AXLE = FRONT_WHEEL - np.array([0.0, LIFT_F])   # where the wheels really sit (the arches are measured
+REAR_AXLE = REAR_WHEEL - np.array([0.0, LIFT_R])     # round the scan's wheel centres and do not move)
 def fit_report():
     f = dict(FIT)
     f['cover_front'] = float(front.xb.max() + FLARE_OUT - FIT['outer_x'])     # + = flare lip outside the tyre
     f['cover_rear'] = float(XB_R + FLARE_OUT - FIT['outer_x']) if REAR else None
-    f['top_gap_front'] = float(front.P[:, 1].max() - (FRONT_WHEEL[1] + FIT['radius']))   # opening edge over the tyre
-    f['top_gap_rear'] = float(R_EDGE_Z - (REAR_WHEEL[1] + FIT['radius']))
-    f['front_wheel'] = FRONT_WHEEL.tolist(); f['rear_wheel'] = REAR_WHEEL.tolist()
+    f['top_gap_front'] = float(front.P[:, 1].max() - (FRONT_AXLE[1] + FIT['radius']))   # opening edge over the tyre
+    f['top_gap_rear'] = float(R_EDGE_Z - (REAR_AXLE[1] + FIT['radius']))
+    # a rear tyre that sits out past the flare's body line passes under the top run, not behind it
+    f['rear_flare_gap'] = (float(ZU - REACH_IN - (REAR_AXLE[1] + FIT['radius']))
+                           if REAR and FIT['outer_x'] > XB_R - 3.0 else None)
+    f['front_wheel'] = FRONT_AXLE.tolist(); f['rear_wheel'] = REAR_AXLE.tolist()
     f['top_gap_front_stock'] = float(front.P[:, 1].max() - (FRONT_WHEEL[1] + R0))
     f['top_gap_rear_stock'] = float(R_EDGE_Z - (REAR_WHEEL[1] + R0))
     return {k: (round(v, 1) if isinstance(v, float) else v) for k, v in f.items()}
@@ -1147,9 +1154,11 @@ print(f"TYRES: {TYRE_W:.0f}/{TYRE_AR:.0f}R{RIM_D:g} on {RIM_D:g} x {RIM_W:g} ET{
       (f", {_fr['cover_rear']:+.0f} mm (rear)" if REAR else ""))
 if min(c for c in (_fr['cover_front'], _fr['cover_rear']) if c is not None) < 0:
     print("  note: the tyres stick out past the flares - make the flares stand out further")
-if REAR and _fr['outer_x'] > XB_R - 3.0:
-    print(f"  note: the rear tyre's outer sidewall ({_fr['outer_x']:.0f}) reaches the body line the rear flare sits on "
-          f"({XB_R:.0f}) - the top run hangs over the tyre, so it could rub on bumps")
+if _fr['rear_flare_gap'] is not None and _fr['rear_flare_gap'] < 40:
+    _g = _fr['rear_flare_gap']
+    print(f"  note: the rear tyre sits out past the rear flare's body line, and its top is "
+          + (f"only {_g:.0f} mm under" if _g >= 0 else f"{-_g:.0f} mm up into") +
+          " the flare's top run at the scan's ride height - set Rear ride height to match your truck")
 if want_lip:
     pl, cl = split_run(lip, 0, NSL - 1, 'Bumper lip', pocket_choice('lip', lip, lip_ok), post=lip_post)
     n_pk = len(POCKETS.get('lip', []))

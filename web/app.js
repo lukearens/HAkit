@@ -230,9 +230,10 @@ function updateFit() {
     ${f.cover_rear == null ? '' : `<div class="fit-row"><span>Rear flare covers</span>${cov(f.cover_rear)}</div>`}
     <div class="fit-row"><span>Room above, front</span>${gap(f.top_gap_front, f.top_gap_front_stock)}</div>
     <div class="fit-row"><span>Room above, rear</span>${gap(f.top_gap_rear, f.top_gap_rear_stock)}</div>
+    ${f.rear_flare_gap == null ? '' : `<div class="fit-row"><span>Under rear flare</span><b class="${f.rear_flare_gap >= 40 ? 'good' : f.rear_flare_gap >= 15 ? 'warn' : 'bad'}">${f.rear_flare_gap.toFixed(0)} mm</b> <span class="dim">tyre is outboard</span></div>`}
     <div class="fit-row"><span>Speedo reads</span><b>${Math.abs(f.speedo) < 0.5 ? 'as stock' : (f.speedo > 0 ? f.speedo.toFixed(1) + '% slow' : (-f.speedo).toFixed(1) + '% fast')}</b></div>
     ${minCov < 5 ? `<button class="btn small primary" id="btn-fit">Make the flares cover these tyres</button>` : ''}
-    <div class="fit-note">Room above is at ride height with the body where the scan has it - allow for bump travel.</div>`;
+    <div class="fit-note">Room above is at ride height (set Front / Rear ride height to match your truck) - allow for bump travel.</div>`;
   const b = $('#btn-fit');
   if (b) b.onclick = () => { setValue('FLARE_OUT', Math.ceil(v.FLARE_OUT - minCov + 6)); toast('Flares now stand out ' + state.values.FLARE_OUT + ' mm.', 2500); };
 }
@@ -422,7 +423,7 @@ const viewer = (() => {
     return grp;
   }
   function setWheels(fit) {
-    const key = JSON.stringify([fit.radius, fit.section, fit.centre_x, fit.rim_r, fit.rim_w, fit.face_x, fit.dr]);
+    const key = JSON.stringify([fit.radius, fit.section, fit.centre_x, fit.rim_r, fit.rim_w, fit.face_x, fit.dr, fit.front_wheel, fit.rear_wheel]);
     if (key === wheelKey) return;
     wheelKey = key;
     for (const m of [...wheelGroup.children]) { m.traverse((o) => o.geometry && o.geometry.dispose()); wheelGroup.remove(m); }

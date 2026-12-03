@@ -46,6 +46,12 @@ GROUPS = [
              help='Lower offset puts the wheel further out. Stock is +40.'),
         dict(name='SPACER', label='Wheel spacers', unit='mm', kind='slider', default=0.0, min=0, max=50, step=1,
              help='Spacer thickness per wheel - pushes the wheel out by this much.'),
+        dict(name='LIFT_F', label='Front ride height', unit='mm', kind='slider', default=0.0, min=-40, max=120, step=1,
+             help='How much higher your body sits on the front wheels than the scanned truck (+ = more room above the '
+                  'tyre). Measure the gap from the top of the tyre to the arch on your truck and match "Room above, front".'),
+        dict(name='LIFT_R', label='Rear ride height', unit='mm', kind='slider', default=0.0, min=-40, max=120, step=1,
+             help='The same at the back. The scanned truck sits low at the rear; 4WD trucks sit higher. Measure from the '
+                  'top of the rear tyre to the metal edge above it and match "Room above, rear".'),
     ]},
     {'id': 'profile', 'title': 'Profile', 'icon': 'profile', 'note': 'Shared by the front flares, rear flares and bumper lip. '
      'Drag the handles in the cross-section to shape the face.', 'controls': [

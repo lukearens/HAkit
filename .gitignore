@@ -8,3 +8,5 @@ __pycache__/
 docs/old/
 .claude/
 renders/
+# Claude's private pointer to the HAkit-notes repo
+CLAUDE.local.md

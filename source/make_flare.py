@@ -35,7 +35,7 @@ END_ABOVE_EDGE = 0.0   # where the flare ends: mm above the bottom edge of the b
 SEGMENTS      = 1      # minimum printed pieces per front flare (more are added automatically to fit the printer)
 # --- rear flares ---
 REAR          = 1      # 1 = also make rear flares
-R_LEG_ANGLE   = 24.0   # lean of the front/back legs from vertical (24 = follows the panel edges beside the rear wheel)
+R_LEG_ANGLE   = 25.0   # lean of the front/back legs from vertical (25 = follows the metal strips beside the rear wheel)
 R_CORNER      = 60.0   # corner radius between top and legs
 R_FOLD_CLEAR  = 8.0    # clearance under a bed side folded out flat
 R_SEGMENTS    = 1      # minimum printed pieces per rear flare
@@ -309,6 +309,7 @@ def front_profile(f=1.0, sb=None):
     ss = np.linspace(s_i0, s_f, 40)
     wv = np.maximum(w_in(ss), THK)
     wv[1:-1] += 0.01*(-1.0)**np.arange(1, len(wv)-1)
+    front_profile.last_clip = (clip_s, float(s_ft), float(s_B))   # this shape's clip hole and foot
     if main:
         front_profile.foot = (float(s_ft), float(s_B)); front_profile.clip_s = clip_s
         front_profile.lip_bottom = w_lb
@@ -466,41 +467,57 @@ def apply_clip_holes(T, ics, sw):
     m = _tris_to_manifold(T)
     for ic in ics:
         base, sd, wd = sw.frame(ic)
-        O = base + CLIP_S*sd - 5.0*wd                                  # cylinder runs out from the body through the foot
+        cs = getattr(sw, 'clip_s', None)
+        O = base + (CLIP_S if cs is None else cs[ic])*sd - 5.0*wd     # cylinder runs out from the body through the foot
         m = m - mf.Manifold.cylinder(THK + 10.0, HOLE_D/2, HOLE_D/2, 40).transform(np.c_[axis_frame(wd), O])
     return _from_manifold(m)
 def apply_fixings(T, ics, sw):
     return apply_clip_holes(T, ics, sw)
 
 # ======================= REAR FLARE =======================
-# The rear uses exactly the same cross-section as the front. Its top is kept under a bed side folded out
-# flat, so along the top run the profile hangs down beside the tyre. The tyre's outer sidewall is ~8 mm
-# inboard of the body line the flare sits on, so the tyre moves up and down past it, never into it.
+# The rear uses the same cross-section as the front, following the metal edge of the opening over the rear
+# wheel. Its foot stays on the metal: beside the wheel the metal is a narrow leaning strip on each side, so the
+# legs are as wide as those strips at every height and end square, level with the strips' bottoms. Along the
+# top run there is little room under a bed side folded out flat, so the face is steeper there. The tyre's outer
+# sidewall is ~8 mm inboard of the body line the flare sits on, so it moves up and down past it, never into it.
 R_TOP = min(FLAT_SIDE_Z - R_FOLD_CLEAR, HINGE_Z_BOT) - 2.0   # highest point of the rear flare
 XB_R = SILL_X + 0.8
 TYRE_X_R = FIT['outer_x']                # outer sidewall of the rear tyre (stock 685, scan)
 S_B = float(front_profile.outer[0, 0])   # how far the profile reaches onto the body at full size
-# Along the top run the flare's edge sits on the metal edge of the opening. There is only R_TOP - ZU of room
-# above it under a folded-flat bed side, so the face is made steeper there; it blends back to the normal
-# face through the corners, and the legs use the normal profile.
 R_EDGE_Z = 544.0                         # top edge of the metal opening over the rear wheel (scan)
 S_B_MIN = max(-REACH_IN + 2*face_shape.lip_radius(THK) + 6.0, 8.0)   # least the steepest face can reach onto the body
 ZU = min(R_EDGE_Z, R_TOP - S_B_MIN)      # the profile's arch-edge line along the top run
 S_B_TOP = min(S_B, R_TOP - ZU)           # how far onto the body the face reaches along the top run
-R_PANEL_BOTTOM_Z = 365.0                # bottom of the body panels beside the rear wheel (scan); below it there is no metal
-R_LEG_BOTTOM = R_PANEL_BOTTOM_Z + END_ABOVE_EDGE   # rear legs end where the panels do
-# Edges of the panels beside the rear wheel, measured from the scan: the front edge of the panel ahead of
-# the wheel and the front edge of the mud flap behind it. Both lean ~24 deg, tops towards the tyre.
-EDGE_F = (855.0, 500.0)
-EDGE_B = (1328.0, 500.0)
+# The metal beside the rear wheel, side view, measured from the scan (tools: a depth map of body.npy):
+R_PANEL_BOTTOM_Z = 359.5                 # bottom of both strips; below it there is no metal
+R_LEG_BOTTOM = R_PANEL_BOTTOM_Z + END_ABOVE_EDGE   # the legs end here, cut level
+EDGE_F = (853.0, 500.0)                  # inner edges of the strips (the opening's sides); both lean ~25 deg
+EDGE_B = (1329.5, 500.0)
+STRIP_F_OUT = ((768.5, 365.0), (793.0, 500.0))     # front edge of the strip ahead of the wheel
+STRIP_B_OUT = ((1419.0, 365.0), (1389.5, 500.0))   # back edge of the strip behind it
+STRIP_F_TOP = 508.0                      # top of the front strip (above it, ahead of the bed side, is a gap)
+BED_SIDE_Y0, BED_SIDE_Z0, BED_SIDE_Z1 = 855.0, 505.0, 580.0   # the bed side round the top of the opening
 def _leg_y(edge, side, z):            # side -1 = front leg, +1 = back leg
     k = np.tan(np.radians(R_LEG_ANGLE))
     return edge[0] + (-side)*k*(z - edge[1])
+def _line_y(L_, z):
+    (y0_, z0_), (y1_, z1_) = L_
+    return y0_ + (z - z0_)*(y1_ - y0_)/(z1_ - z0_)
+def on_metal(y, z):
+    """Is this point of the side view on the body's metal round the rear wheel? (never asked inside the opening)"""
+    if z < R_PANEL_BOTTOM_Z or z > BED_SIDE_Z1: return False
+    if y >= BED_SIDE_Y0 and z >= BED_SIDE_Z0: return True
+    if z <= STRIP_F_TOP and _line_y(STRIP_F_OUT, z) <= y <= _leg_y(EDGE_F, -1, z) + 1.0: return True
+    if z > STRIP_F_TOP and y >= _line_y(STRIP_F_OUT, STRIP_F_TOP): return True   # bridge the gap above the strip
+    if z <= BED_SIDE_Z0 + 5 and _leg_y(EDGE_B, 1, z) - 1.0 <= y <= _line_y(STRIP_B_OUT, z): return True
+    return False
 yF, yR = _leg_y(EDGE_F, -1, ZU), _leg_y(EDGE_B, 1, ZU)   # where the legs meet the top line
+R_EXT = 30.0                             # the legs run on this far below their end, then are cut off level
 def rear_path(step=2.5):
     """Front leg (bottom up) -> rounded corner -> top -> rounded corner -> back leg (top down)."""
-    K = [np.array([_leg_y(EDGE_F, -1, R_LEG_BOTTOM), R_LEG_BOTTOM]), np.array([yF, ZU]),
-         np.array([yR, ZU]), np.array([_leg_y(EDGE_B, 1, R_LEG_BOTTOM), R_LEG_BOTTOM])]
+    zb_ = R_LEG_BOTTOM - R_EXT
+    K = [np.array([_leg_y(EDGE_F, -1, zb_), zb_]), np.array([yF, ZU]),
+         np.array([yR, ZU]), np.array([_leg_y(EDGE_B, 1, zb_), zb_])]
     pts = [K[0]]
     for i in (1, 2):
         a = K[i] - K[i-1]; a /= np.linalg.norm(a); bvec = K[i+1] - K[i]; bvec /= np.linalg.norm(bvec)
@@ -522,20 +539,48 @@ def rear_path(step=2.5):
     tg_ = np.gradient(P_, axis=0); tg_ /= np.linalg.norm(tg_, axis=1, keepdims=True)
     N_ = np.c_[-tg_[:, 1], tg_[:, 0]]                         # left-hand normal = away from the tyre
     return P_, N_
+def rear_reach(P_, N_):
+    """How far onto the body the face reaches at each station. Each leg is as wide as its metal strip is at the
+    bottom, all the way up (so the end matches the strip and the section stays even); along the top it fits
+    under a folded-flat bed side. Smoothed along the flare, never past the metal."""
+    ss = np.arange(0.5, S_B + 0.01, 0.5)
+    lim = np.empty(len(P_))
+    for i, (p, n) in enumerate(zip(P_, N_)):
+        k = 0
+        while k < len(ss) and on_metal(p[0] + ss[k]*n[0], p[1] + ss[k]*n[1]): k += 1
+        lim[i] = ss[k - 1] if k else 0.0
+        if n[1] > 0.05: lim[i] = min(lim[i], (R_TOP - p[1])/n[1])
+    up = np.where(P_[:, 1] >= R_LEG_BOTTOM + 1.0)[0]          # below the end the legs keep their end width
+    lim[:up[0]], lim[up[-1] + 1:] = lim[up[0]], lim[up[-1]]
+    half = np.arange(len(P_)) < len(P_)//2
+    lim = np.minimum(lim, np.where(half, lim[up[0]], lim[up[-1]]))
+    lim = np.maximum(lim, S_B_MIN)
+    h = 12                                                   # ~30 mm each way along the flare
+    pad = np.pad(lim, h, mode='edge')
+    ero = np.array([pad[j:j + 2*h + 1].min() for j in range(len(lim))])
+    pad = np.pad(ero, h, mode='edge')
+    return np.convolve(pad, np.ones(2*h + 1)/(2*h + 1), 'valid')
+_clip_cache = {}
+def clip_at(sb):
+    """Where the clip hole goes across the foot of the profile that reaches sb onto the body."""
+    key = round(float(sb)*2)/2
+    if key not in _clip_cache:
+        if key >= S_B - 0.25: _clip_cache[key] = CLIP_S
+        else: front_profile(1.0, key); _clip_cache[key] = front_profile.last_clip[0]
+    return _clip_cache[key]
 if REAR and ZU < R_LEG_BOTTOM + 0.6*R_CORNER + 40:
     sys.exit('The rear flare has no room under a folded-flat bed side - reduce the fold clearance.')
-yF, yR = _leg_y(EDGE_F, -1, ZU), _leg_y(EDGE_B, 1, ZU)   # where the legs meet the top line
 if REAR:
     PR, nR = rear_path()
-    rear = Sweep(PR, nR, np.full(len(PR), XB_R), None)
+    rear = Sweep(PR, nR, np.full(len(PR), XB_R), None, taper_ends=(False, False))
     tapR = rear.taper()
-    # 0 on the legs -> 1 along the top run, blended through the corners by the path direction
-    _lean = np.sin(np.radians(R_LEG_ANGLE))
-    topw = smoothstep((np.abs(nR[:, 1]) - _lean) / (1 - _lean)) if S_B_TOP < S_B - 0.5 else np.zeros(len(PR))
-    sbR = S_B + topw*(S_B_TOP - S_B)
-    rear.profs = [fp(t) if w < 1e-3 else fp(t, sb) for t, w, sb in zip(tapR, topw, sbR)]
+    sbR = rear_reach(PR, nR)
+    rear.profs = [fp(1.0) if sb >= S_B - 0.25 else fp(1.0, sb) for sb in sbR]
     NSR = len(PR)
-    legs_ok = (tapR >= 1 - 1e-9) & (topw < 1e-3)   # fixings where the rear flare has the normal full-size profile
+    rear.clip_s = np.array([clip_at(sb) for sb in sbR])
+    # fixings where the clip hole is all on the metal and clear of the cut-off ends
+    _zc = PR[:, 1] + rear.clip_s*nR[:, 1]
+    legs_ok = (rear.clip_s - HOLE_D/2 >= 2.0) & (_zc >= R_LEG_BOTTOM + HOLE_D/2 + 8)
 
 # ======================= DOOR LINE (front) =======================
 # The front wheel arch is cut into the door: over the top of the arch the door's bottom edge IS the arch
@@ -853,8 +898,6 @@ def split_run(sw, r0, r1, label, holes_fn=lambda cuts: [], n_min=1, caps=(), pos
 _caps = end_caps(front, xsF_body)
 BODY_CAPS = {(0, c) for c in _caps if c < I_LO}
 DOOR_CAPS = {(c, NSF - 1) for c in _caps if c > I_HI}
-if I_RUN is not None and front.arc[-1] - front.arc[I_RUN] < FIT_RECTS[0][0] - 10:
-    DOOR_CAPS = {(I_RUN, NSF - 1)}            # the straight run along the door bottom is one piece
 def front_post(side):
     def post(T, a, b):
         T = apply_fixings(T, [ic for ic in POCKETS.get('front_' + side, []) if a < ic < b], front)
@@ -877,7 +920,10 @@ def level_cut(T, keep):
     for q in keep_[1:]: out = out + q
     return _from_manifold(out)
 def rear_post(T, a, b):
-    return apply_fixings(T, [ic for ic in POCKETS.get('rear', []) if a < ic < b], rear)
+    T = apply_fixings(T, [ic for ic in POCKETS.get('rear', []) if a < ic < b], rear)
+    if a == 0 or b == NSR - 1:     # the legs end square, level with the bottoms of the metal strips
+        T = _from_manifold(_tris_to_manifold(T) - _box(-1000.0, 3000.0, -1000.0, R_LEG_BOTTOM))
+    return T
 
 # ======================= tyre fitment against the flares =======================
 def fit_report():
@@ -917,7 +963,9 @@ if PROFILE_ONLY:
         return np.vstack([o, i[::-1]]).round(1).tolist()
     def fixings(sw, cuts, ok, name):
         pocket_choice(name, sw, ok)(cuts)
-        return [[*np.round(sw.P[i] + CLIP_S*sw.n[i], 1).tolist(), 'clip'] for i in POCKETS[name]]
+        cs = getattr(sw, 'clip_s', None)
+        return [[*np.round(sw.P[i] + (CLIP_S if cs is None else cs[i])*sw.n[i], 1).tolist(), 'clip']
+                for i in POCKETS[name]]
     F_ = front_profile.shape
     fx = fixings(front, preview_cuts(front, 0, I_HI, 1, BODY_CAPS), ok_front, 'front_body') + \
          fixings(front, preview_cuts(front, I_LO, NSF - 1, SEGMENTS, DOOR_CAPS), ok_front, 'front_door')
@@ -981,7 +1029,8 @@ if want_rear:
     pieces, cr = split_run(rear, 0, NSR - 1, 'Rear flare', pocket_choice('rear', rear, legs_ok),
                            n_min=R_SEGMENTS, post=rear_post)
     n_pk = len(POCKETS.get('rear', []))
-    print(f'REAR: {len(pieces)} pieces per side, same profile as the front on the legs; along the top its edge sits on the metal edge ({ZU:.0f} mm) with a steeper face, '
+    print(f'REAR: {len(pieces)} pieces per side; the legs sit on the metal strips beside the wheel ({sbR[0]:.0f} / {sbR[-1]:.0f} mm wide) '
+          f'and end square at their bottoms ({R_LEG_BOTTOM:.0f} mm); along the top its edge sits on the metal edge ({ZU:.0f} mm), '
           f'top at {R_TOP:.0f} mm (folded-flat bed side underside {FLAT_SIDE_Z:.0f}); ' +
           (f'{n_pk} clip holes per side in the mounting foot + tape' if n_pk else 'no fixings (tape only)'))
     for i, (P, info) in enumerate(pieces):

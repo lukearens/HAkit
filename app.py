@@ -49,7 +49,8 @@ GROUPS = [
     ]},
     {'id': 'ends', 'title': 'Ends', 'icon': 'ends', 'controls': [
         dict(name='TAPER_LEN', label='Taper length', unit='mm', kind='slider', default=70.0, min=0, max=150, step=5,
-             help='How far each end takes to fade down into the body (0 = square ends).'),
+             help='How far the back end of each front flare takes to fade down into the body (0 = square end). '
+                  'The rear legs always end square, level with the metal beside the wheel.'),
         dict(name='TAPER_SMOOTH', label='Taper smoothness', unit='', kind='slider', default=50.0, min=0, max=100, step=5,
              help='0 = straight ramp, 50 = smooth, 100 = extra gentle.'),
         dict(name='END_ABOVE_EDGE', label='Rear ends above body edge', unit='mm', kind='slider', default=0.0, min=0, max=80, step=1,
@@ -86,8 +87,8 @@ GROUPS = [
         dict(name='REAR', label='Rear flares', kind='toggle', default=1, help='Make the rear flares too.'),
         dict(name='R_FOLD_CLEAR', label='Gap under folded-flat side', unit='mm', kind='slider', default=8.0, min=3, max=25, step=1,
              help='Clearance below a bed side folded out flat. Along the top the face gets steeper to stay under it.'),
-        dict(name='R_LEG_ANGLE', label='Leg angle', unit='°', kind='slider', default=24.0, min=0, max=40, step=1,
-             help='Lean of the legs from vertical. 24 follows the panel edges beside the wheel.'),
+        dict(name='R_LEG_ANGLE', label='Leg angle', unit='°', kind='slider', default=25.0, min=0, max=40, step=1,
+             help='Lean of the legs from vertical. 25 follows the metal strips beside the wheel.'),
         dict(name='R_CORNER', label='Corner radius', unit='mm', kind='slider', default=60.0, min=20, max=100, step=1,
              help='Roundness where the top meets the legs.'),
     ]},

@@ -17,6 +17,8 @@ OUT = os.path.abspath(_pos[0]) if _pos else os.path.dirname(HERE)
 # ======================= settings (mm unless noted) =======================
 # --- shared ---
 FLARE_OUT     = 45.0   # how far both front and rear flares stand out from the body side
+END_ROUND     = 100.0  # the square-cut ends (rear legs, the front flare's back end) have the lip's outer corner rounded
+                       #     off over this length: the lip curves in to the body at the end (mm; 0 = square corner)
 LEAN_IN       = 5.0    # seen from the front, the flares' outer edge leans in towards the body lower down, by this
                        #     angle from vertical (degrees; 0 = straight up and down). They stand out FLARE_OUT at the top
 THK           = 3.0    # wall thickness
@@ -387,11 +389,23 @@ def fp(f, sb=None, sm=0.0):
         CLIPS[id(_fp_cache[key])] = (front_profile.last_clip[0], front_profile.last_clip_ok)
     return _fp_cache[key]
 CLIPS = {}            # id(profile) -> (where its clip hole goes across the foot, whether a clip head fits there)
-def lean_in(z, z_top, ws0):
+def end_round(d):
+    """How far the flare may stand out at d mm (along the flare) from a square-cut end: the lip's outer corner there is
+    rounded off (END_ROUND), a quarter ellipse from the full stand-out END_ROUND mm up down to the end."""
+    if END_ROUND <= 0 or d >= END_ROUND: return np.inf
+    return FLARE_OUT*np.sqrt(max(0.0, 1.0 - ((END_ROUND - max(d, 0.0))/END_ROUND)**2))
+def end_dist(arc, z, zc, from_start):
+    """Distance along the flare from where it is cut off level at zc (negative past the cut), from one end."""
+    up = np.where(z >= zc)[0]
+    if not len(up): return np.full(len(arc), np.inf)
+    return arc - arc[up[0]] if from_start else arc[up[-1]] - arc
+def lean_in(z, z_top, ws0, cap=np.inf):
     """Lean the outer edge in lower down (LEAN_IN): for a station whose edge is at height z (the flare's top edge at
     z_top), with ws0 mm of stretch it would otherwise get, return (f for fp: how far the profile stands out, as a
-    share between its least and FLARE_OUT; the stretch it keeps). Stretch goes first, then the profile shrinks."""
+    share between its least and FLARE_OUT; the stretch it keeps). Stretch goes first, then the profile shrinks.
+    cap: the most it may stand out there (the rounded-off ends)."""
     total = FLARE_OUT + ws0 - np.tan(np.radians(max(LEAN_IN, 0.0)))*max(z_top - z, 0.0)
+    total = min(total, cap)
     if total >= FLARE_OUT - 1e-6: return 1.0, total - FLARE_OUT
     fo = max(round(total*2)/2, _FO_MIN + 4.0)
     return min((fo - _FO_MIN)/(FLARE_OUT - _FO_MIN), 1.0), 0.0
@@ -688,7 +702,9 @@ if REAR:
     tapR = rear.taper()
     sbR = rear_reach(PR, nR)
     smR = rear_metal_start(PR, nR)
-    _lnR = [lean_in(z, PR[:, 1].max(), 0.0)[0] for z in PR[:, 1]]      # the legs lean in lower down
+    _arcR = np.r_[0, np.cumsum(np.linalg.norm(np.diff(PR, axis=0), axis=1))]
+    _dR = np.minimum(end_dist(_arcR, PR[:, 1], R_LEG_BOTTOM, True), end_dist(_arcR, PR[:, 1], R_LEG_BOTTOM, False))
+    _lnR = [lean_in(z, PR[:, 1].max(), 0.0, end_round(d))[0] for z, d in zip(PR[:, 1], _dR)]   # lean in, round the feet
     rear.profs = [fp(1.0) if abs(sb - S_B) < 0.25 and not sm and f >= 1 else fp(f, sb, sm)
                   for sb, sm, f in zip(sbR, smR, _lnR)]
     NSR = len(PR)
@@ -721,7 +737,9 @@ if not FRONT_LIP:                                        # no lip: the front end
 tapF = np.ones_like(tapF)
 # lower down the outer edge leans in (LEAN_IN), from the flat outer line at the top of the arch
 Z_TOP_F = float(front.P[:, 1].max())
-_lnF = [lean_in(z, Z_TOP_F, w) for z, w in zip(front.P[:, 1], X_FLAT - FLARE_OUT - xsF)]
+_dF = end_dist(front.arc, front.P[:, 1], F_END_Z, True)                  # the back end, cut off at the sill
+if not FRONT_LIP: _dF = np.minimum(_dF, end_dist(front.arc, front.P[:, 1], F_FRONT_END_Z, False))
+_lnF = [lean_in(z, Z_TOP_F, w, end_round(d)) for z, w, d in zip(front.P[:, 1], X_FLAT - FLARE_OUT - xsF, _dF)]
 front.profs = [(fp(1.0) if sb >= S_B - 0.25 else fp(1.0, sb)) if f >= 1 else fp(f, min(sb, S_B))
                for (f, _), sb in zip(_lnF, sbF)]
 front.wstretch = np.array([w for _, w in _lnF])
@@ -925,7 +943,8 @@ def roof_z(x, y):
     return np.interp(y, RYS, (1 - u)*RH[i] + u*RH[i + 1])
 V_XREF = 300.0                     # the roof is measured for the shelf's shape here (it is flat across, bar a little camber)
 V_XEND = 570.0                     # the shelf's ends (over the A-pillars)
-V_FIN_T = 10.0                     # fin thickness
+V_FIN_T = 14.0                     # end plate (fin) thickness
+V_END_R = 4.8                      # its edges are rounded over this much (plate = core + R + R*sqrt 2 bevel side)
 V_TAIL = 4.0                       # thickness of the rear edge (it feathers onto the roof)
 V_KICK_LEN = 90.0
 _vs = np.arange(-400.0, 200.0, 1.0)
@@ -1108,8 +1127,22 @@ def visor_end():
     rear = _bez(A, A + 0.55*np.linalg.norm(B - A)*along(lo_, s_a), B - 0.3*np.linalg.norm(B - A)*d, B)
     front = _bez(C, C + 0.5*np.linalg.norm(F - C)*along(up_, s_c), F - 0.35*np.linalg.norm(F - C)*d, F)
     leg = np.vstack([rear, front[::-1]])
-    sec = mf.CrossSection([np.c_[Y_ROOF_EDGE - leg[:, 0], leg[:, 1]]], mf.FillRule.NonZero) + _v_world2d(visor_profile(xf)[0])
-    plate = _v_extrude(sec, V_XS, V_XEND)
+    shelf_sec = _v_world2d(visor_profile(xf)[0])
+    sec = mf.CrossSection([np.c_[Y_ROOF_EDGE - leg[:, 0], leg[:, 1]]], mf.FillRule.NonZero) + shelf_sec
+    # Every edge is rounded over (radius V_END_R), so the shelf's rounded front edge wraps on round the corner and down
+    # the leg instead of stopping at a flat slab: a core grown by a round tool (Minkowski sum). The plate prints lying
+    # on its outside face (the plug points up), so on that side the tool is a teardrop - the round turns into a
+    # 45-degree bevel next to the plate - and it needs no support. Where it meets the shelf it stays full and flush.
+    R = V_END_R
+    x0, x1 = V_XS + R, V_XEND - 1.6*R               # the bevel's tip 1.6 R out: ~50 degrees, a little steeper than 45
+    core = _v_extrude(sec.offset(-R, mf.JoinType.Round, 2.0, 24), x0, max(x1, x0 + 0.5))
+    tool = mf.Manifold.hull_points(np.vstack([mf.Manifold.sphere(R, 32).to_mesh().vert_properties[:, :3],
+                                              [[1.6*R, 0.0, 0.0]]]))
+    plate = core.minkowski_sum(tool) ^ _v_box(V_XS, V_XEND)
+    plate = plate + _v_extrude(shelf_sec, V_XS, V_XS + R)
+    # the shelf's thin back edge (thinner than the round) is too thin for the round: carry it straight through
+    thin = shelf_sec - sec.offset(-R, mf.JoinType.Round, 2.0, 24).offset(R, mf.JoinType.Round, 2.0, 24)
+    if thin.area() > 1.0: plate = plate + _v_extrude(thin, V_XS, V_XEND)
     plate = plate - _heightfield(V_XS - 3.0, V_XEND + 3.0, s_fr - 25.0, s_ff + 25.0, 1000.0)
     plate = sorted(plate.decompose(), key=lambda q: -q.volume())[0]
     L = max(JOINT_LEN, 12.0)

@@ -262,6 +262,7 @@ const FINISHES = {
   satin: { color: '#1b1d20', roughness: 0.48, metalness: 0.0, clearcoat: 0.25 },
   raw: { color: '#e0a46c', roughness: 0.72, metalness: 0.0, clearcoat: 0 },
   grey: { color: '#6d7178', roughness: 0.82, metalness: 0.0, clearcoat: 0 },
+  white: { color: '#f1f0ec', roughness: 0.36, metalness: 0.0, clearcoat: 0.5 },
   paint: { color: null, roughness: 0.32, metalness: 0.05, clearcoat: 0.6 },
 };
 const VIEWS = {
@@ -341,6 +342,19 @@ const viewer = (() => {
   const seamMat = new THREE.LineBasicMaterial({ color: 0xff5a1f });
   function showSeams(on) { seamGroup.visible = !!on; }
 
+  // The scan's windows and side mirrors (measured from body.npy; x is the distance out from the middle): shown black.
+  function isGlassOrMirror(x, y, z) {
+    // windscreen: one leaning surface from y -1120 at the top (z 1575) to -1475 at the bottom (z 1100), inside the pillars
+    if (x < 545 && z > 1085 && z < 1572 && Math.abs(y - (-1120 - (1575 - z) * 0.747)) < 22) return true;
+    // door windows: inset from the door skin, leaning in towards the top (x 642 at z 1162 to 560 at z 1512)
+    if (y > -1190 && y < -555 && z > 1110 && z < 1550 && Math.abs(x - (560 + (1512 - z) * 0.234)) < 10) return true;
+    // rear window: recessed into the back of the cab
+    if (x < 430 && z > 1225 && z < 1505 && y > -382 && y < -318) return true;
+    // side mirrors: everything out past the cab sides at mirror height
+    if (x > 735 && z > 1000 && z < 1300 && y > -1320 && y < -1150) return true;
+    return false;
+  }
+
   function setBody(buf) {
     const dv = new DataView(buf);
     const nv = dv.getUint32(0, true), ni = dv.getUint32(4, true);
@@ -361,7 +375,15 @@ const viewer = (() => {
         if (r < 262 && x > 470) { reg = r < 168 && x > 560 ? 2 : 1; break; }
       }
       if (!reg && z < 236) reg = 3;
+      if (!reg && isGlassOrMirror(x, y, z)) reg = 4;
       bodyRegion[i] = reg;
+    }
+    // the glass is a few big triangles: mark whole triangles by their middle, so the black doesn't fade across them
+    for (let t = 0; t < ni; t += 3) {
+      const a = idx[t], b = idx[t + 1], c = idx[t + 2];
+      const cx = Math.abs(pos[3 * a] + pos[3 * b] + pos[3 * c]) / 3;
+      const cy = (pos[3 * a + 1] + pos[3 * b + 1] + pos[3 * c + 1]) / 3, cz = (pos[3 * a + 2] + pos[3 * b + 2] + pos[3 * c + 2]) / 3;
+      if (isGlassOrMirror(cx, cy, cz)) for (const k of [a, b, c]) if (bodyRegion[k] === 0) bodyRegion[k] = 4;
     }
     const keepIdx = [];
     for (let t = 0; t < ni; t += 3) {
@@ -381,7 +403,8 @@ const viewer = (() => {
     if (!body) return;
     const col = body.geometry.attributes.color;
     const P = new THREE.Color(paint), TY = new THREE.Color('#151618'), RIM = new THREE.Color('#b8bcc2'), UN = new THREE.Color('#26282c');
-    const C = [P, TY, RIM, UN];
+    const GL = new THREE.Color('#0a0c0f');                 // windows and mirrors
+    const C = [P, TY, RIM, UN, GL];
     for (let i = 0; i < bodyRegion.length; i++) { const c = C[bodyRegion[i]]; col.setXYZ(i, c.r, c.g, c.b); }
     col.needsUpdate = true;
     if (finish === 'paint') flareMat.color.set(paint);
@@ -396,9 +419,10 @@ const viewer = (() => {
   }
 
   // wheels and tyres, built from the fitment numbers
-  const tyreMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.92, metalness: 0 });
-  const rimMat = new THREE.MeshPhysicalMaterial({ color: 0xc9ccd1, roughness: 0.28, metalness: 0.85, clearcoat: 0.3 });
-  const hubMat = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.6, metalness: 0.4 });
+  // two-sided, so no face of the tyres and wheels can be seen through from either side
+  const tyreMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+  const rimMat = new THREE.MeshPhysicalMaterial({ color: 0xc9ccd1, roughness: 0.28, metalness: 0.85, clearcoat: 0.3, side: THREE.DoubleSide });
+  const hubMat = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.6, metalness: 0.4, side: THREE.DoubleSide });
   const wheelGroup = new THREE.Group();
   scene.add(wheelGroup);
   let wheelKey = '';

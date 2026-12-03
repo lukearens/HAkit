@@ -1,6 +1,6 @@
 # HAkit
 
-Design 3D-printable **fender flares and a front bumper lip for the Honda Acty truck (HA3 / HA4)**. You see them on
+Design 3D-printable **fender flares, a front bumper lip and a roof visor for the Honda Acty truck (HA3 / HA4)**. You see them on
 a 3D scan of the truck and get print-ready **Bambu Studio 3MF files**: pieces already split to fit your printer,
 turned to their best printing side and laid out on plates.
 
@@ -21,6 +21,10 @@ turned to their best printing side and laid out on plates.
   front flares end at the bottom of the arch instead.
 
   ![The under-lip rounding up into the front flare](docs/seam.png)
+- **Roof visor.** A thin, hollow shelf along the roof's front edge, out over the top of the windscreen, with
+  rounded front corners, shallow flutes across the back of its top and a leg at each end down onto the A-pillar.
+  Set how far it reaches forward, its depth, slope, front kick, thickness and corner radius. It prints in pieces
+  standing on end, with no supports, joined by keyed sleeves, and mounts with tape on the roof and A-pillars.
 - **Wheels and tyres.** Enter tyre width, aspect ratio, wheel diameter, wheel width, offset (ET) and spacer
   thickness. The tyres are drawn on the truck, and the app tells you:
   - how far the flares cover the tyre (or how far it pokes out);
@@ -29,8 +33,8 @@ turned to their best printing side and laid out on plates.
   One click makes the flares stand out far enough to cover the tyres. The rear flares keep clear of the tyres too.
 - **Hidden mounting.** Each flare sits on a mounting foot against the body with push-in trim clips and tape, like
   OEM parts. The bumper lip mounts the same way on a tab under the bumper. Nothing shows from outside.
-- **Ready-to-print 3MFs.** Each piece is a hollow shell open underneath, so supports go inside where you can't see
-  them. Printer and filament settings are filled in for the Bambu Lab P2S, H2C or H3C with PETG HF or ASA.
+- **Ready-to-print 3MFs.** Each flare piece is a hollow shell open underneath, so supports go inside where you
+  can't see them. Pieces join with keyed overlap sleeves that hold them in line while the glue sets. Printer and filament settings are filled in for the Bambu Lab P2S, H2C or H3C with PETG HF or ASA.
 
 ![Side view](docs/side.png)
 

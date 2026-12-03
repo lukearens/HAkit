@@ -65,6 +65,7 @@ const ICONS = {
   rear: '<path d="M4 19V11l3-4h10l3 4v8"/><path d="M8 19a4 4 0 0 1 8 0"/>',
   mount: '<circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/>',
   wheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 3v4.5M12 16.5V21M3 12h4.5M16.5 12H21" opacity=".6"/>',
+  visor: '<path d="M3 9c5-3 13-3 18 0"/><path d="M5 9v6M19 9v6" opacity=".6"/><path d="M3 19h18" opacity=".5"/>',
   print: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
 };
 
@@ -119,7 +120,7 @@ function buildSidebar() {
         const cb = $('input', el);
         cb.onchange = () => setValue(c.name, cb.checked ? 1 : 0);
         controls[c.name] = { def: c, set: (v) => (cb.checked = !!v) };
-        if (!master && (c.name === 'FRONT_LIP' || c.name === 'REAR')) { master = c.name; el.classList.add('master'); }
+        if (!master && (c.name === 'FRONT_LIP' || c.name === 'REAR' || c.name === 'VISOR')) { master = c.name; el.classList.add('master'); }
       } else if (c.kind === 'choice') {
         el.innerHTML = `<div class="ctl-row"><span class="ctl-label">${c.label}${help}</span></div>
           <div class="seg">${c.options.map((o) => `<button data-v="${o.value}">${o.label}</button>`).join('')}</div>`;
@@ -261,6 +262,7 @@ const VIEWS = {
   front: { pos: [0, -6600, 820], target: [0, -1300, 560] },
   rear34: { pos: [4100, 5500, 1950], target: [60, 600, 470] },
   wheel: { pos: [2350, -2350, 850], target: [600, -1000, 380] },
+  roof: { pos: [2300, -3300, 2350], target: [0, -1050, 1500] },
 };
 
 const viewer = (() => {
@@ -668,7 +670,7 @@ $('#btn-close-drawer').onclick = () => { drawer.classList.remove('open'); drawer
 function updateSummary() {
   const v = state.values;
   if (!v || !$('#make-summary')) return;
-  const items = [['WHEEL_FL', 'Front left', 1], ['WHEEL_FR', 'Front right', 1], ['WHEEL_RL', 'Rear left', v.REAR], ['WHEEL_RR', 'Rear right', v.REAR], ['WHEEL_LIP', 'Bumper lip', v.FRONT_LIP]];
+  const items = [['WHEEL_FL', 'Front left', 1], ['WHEEL_FR', 'Front right', 1], ['WHEEL_RL', 'Rear left', v.REAR], ['WHEEL_RR', 'Rear right', v.REAR], ['WHEEL_LIP', 'Bumper lip', v.FRONT_LIP], ['WHEEL_VISOR', 'Roof visor', v.VISOR]];
   const printer = (ctlDefs.PRINTER?.options || []).find((o) => o.value === v.PRINTER)?.label || '';
   const mat = (ctlDefs.MATERIAL?.options || []).find((o) => o.value === v.MATERIAL)?.label || '';
   $('#make-summary').innerHTML = items.map(([k, label, ok]) => `<span class="chip ${v[k] && ok ? '' : 'off'}">${label}</span>`).join('') +
@@ -769,7 +771,7 @@ $('#btn-reset').onclick = () => {
 $$('#views button').forEach((b) => (b.onclick = () => { viewer.go(b.dataset.view); $$('#views button').forEach((x) => x.classList.toggle('on', x === b)); }));
 window.addEventListener('keydown', (e) => {
   if (e.target.matches('input')) return;
-  const map = { 1: 'front34', 2: 'side', 3: 'front', 4: 'rear34', 5: 'wheel' };
+  const map = { 1: 'front34', 2: 'side', 3: 'front', 4: 'rear34', 5: 'wheel', 6: 'roof' };
   if (map[e.key]) $(`#views [data-view=${map[e.key]}]`).click();
 });
 function pickSwatch(attr, value) {

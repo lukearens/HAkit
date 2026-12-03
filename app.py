@@ -99,6 +99,25 @@ GROUPS = [
         dict(name='F_CORNER', label='Lip corner radius', unit='mm', kind='slider', default=60.0, min=40, max=120, step=1,
              help='Roundness where the front of the wheel arch turns forward into the lip.'),
     ]},
+    {'id': 'visor', 'title': 'Roof visor', 'icon': 'visor', 'note': 'A thin shelf along the front edge of the roof, out '
+     'over the top of the windscreen, with a leg at each end down onto the A-pillar. Printed in pieces standing on end '
+     '(no supports), joined by keyed sleeves; mounts with tape on the roof and on the A-pillars.', 'controls': [
+        dict(name='VISOR', label='Roof visor', kind='toggle', default=1, help='Add the roof visor.'),
+        dict(name='VISOR_OUT', label='Reaches forward', unit='mm', kind='slider', default=130.0, min=60, max=200, step=5,
+             help="How far it reaches out past the roof's front edge, over the top of the windscreen."),
+        dict(name='VISOR_DEPTH', label='Front to back', unit='mm', kind='slider', default=300.0, min=200, max=400, step=10,
+             help='Its depth from the front edge to the back edge. More depth puts more of it on the roof '
+                  '(the back part sits on the roof, taped down).'),
+        dict(name='VISOR_SLOPE', label='Slope', unit='°', kind='slider', default=12.0, min=0, max=25, step=1,
+             help='How much it slopes down towards the front. It sits on the roof where the roof has this slope, so a '
+                  'steeper slope sits it further forward and lower, closer to the roof line.'),
+        dict(name='VISOR_KICK', label='Front kick', unit='°', kind='slider', default=16.0, min=0, max=30, step=1,
+             help='How much the front edge turns up, over its last 90 mm.'),
+        dict(name='VISOR_THK', label='Thickness', unit='mm', kind='slider', default=14.0, min=10, max=24, step=1,
+             help='How thick the shelf is. It is hollow inside, with 3 mm skins.'),
+        dict(name='VISOR_CORNER', label='Corner radius', unit='mm', kind='slider', default=80.0, min=10, max=150, step=5,
+             help='Roundness of the front corners, seen from above.'),
+    ]},
     {'id': 'mount', 'title': 'Mounting', 'icon': 'mount', 'controls': [
         dict(name='HOLES_PER_SEG', label='Clips per piece', unit='', kind='slider', default=2, min=0, max=4, step=1,
              help='Push-in trim clips through the hidden mounting foot of each printed piece, plus tape (0 = tape only).'),
@@ -124,6 +143,7 @@ GROUPS = [
         dict(name='WHEEL_RL', label='Rear left', kind='toggle', default=1, help='Make the 3MF for this flare.'),
         dict(name='WHEEL_RR', label='Rear right', kind='toggle', default=1, help='Make the 3MF for this flare.'),
         dict(name='WHEEL_LIP', label='Bumper lip', kind='toggle', default=1, help='Make the 3MF for the bumper lip (both halves).'),
+        dict(name='WHEEL_VISOR', label='Roof visor', kind='toggle', default=1, help='Make the 3MF for the roof visor.'),
     ]},
 ]
 HIDDEN = {'FACE_U1': 0.333, 'FACE_U2': 0.667}      # where the curve handles sit along the face (set by dragging)
@@ -239,7 +259,7 @@ def mesh(values):
             return None, err
         z = np.load(path)
         parts, blobs, off = [], [], 0
-        for k in ('front', 'rear', 'lip'):
+        for k in ('front', 'rear', 'lip', 'visor'):
             if k in z.files:
                 a = np.ascontiguousarray(z[k].reshape(-1), np.float32)
                 parts.append({'name': k, 'offset': off, 'count': int(a.size)})

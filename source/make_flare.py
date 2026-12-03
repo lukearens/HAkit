@@ -242,6 +242,10 @@ class Sweep3(Sweep):
     def with_profs(self, profs):
         sw = Sweep3(self.P, self.S3, self.W3, profs, self.taper_ends); sw.wstretch = self.wstretch
         return sw
+    def part(self, i0, i1, profs):
+        sw = Sweep3(self.P[i0:i1 + 1], self.S3[i0:i1 + 1], self.W3[i0:i1 + 1], profs)
+        if self.wstretch is not None: sw.wstretch = self.wstretch[i0:i1 + 1]
+        return sw
 
 # ======================= FRONT FLARE =======================
 A = np.load(os.path.join(HERE, 'arch.npy'))   # ang, r, y, z, x@5, x@30, x@60 (metres)
@@ -354,7 +358,9 @@ def fp(f, sb=None, sm=0.0):
     key = (round(float(f), 4), None if sb is None else round(float(sb)*2)/2, round(float(sm)*2)/2)   # most stations share a shape: work each out once
     if key not in _fp_cache:
         p = front_profile(*key); _fp_cache[key] = p[::-1] if FLIP else p
+        q = front_profile.last_out; FILLED[id(_fp_cache[key])] = q if polyarea(q) > 0 else q[::-1]
     return _fp_cache[key]
+FILLED = {}           # id(profile) -> its outside shape, filled in (for the closed ends of each piece)
 fprof = fp(1.0)
 _FO_MIN = 2*face_shape.lip_radius(THK) + 1.5
 SEAM_ALIGN = 90.0     # length (mm) over which the lip's end is eased (~1 mm) to line up exactly with the flare's end
@@ -693,11 +699,15 @@ def _inset_sweep(c):
     return _ease_sweeps[c]
 def _box(y0, y1, z0, z1):
     return mf.Manifold.cube([4000.0, y1 - y0, z1 - z0]).translate([-2000.0, y0, z0])
-def door_trim(T, side):
+def door_trim(T, side, a, b):
     """side 'body' keeps the piece on the cab (behind and below the door line), 'door' the rest;
-    the outer edges at the joint are rounded over."""
-    m = _tris_to_manifold(T)
+    the outer edges at the joint are rounded over, and the cut faces are closed."""
     Y, Z, LO, HI = Y_SHUT, DOOR_Z, -1000.0, 3000.0
+    if side == 'body':
+        band = _box(Y + G2, HI, LO, Z - G2) - _box(Y + G2 + THK, HI, LO, Z - G2 - THK)
+    else:
+        band = _box(Y - G2 - THK, HI, LO, Z + G2 + THK) - _box(Y - G2, HI, LO, Z + G2)
+    m = _tris_to_manifold(close_cut(T, front, a, b, band))
     if side == 'body':
         m = m ^ _box(Y + G2, HI, LO, Z - G2)
         slab = lambda t: _box(Y + G2 - 1, Y + G2 + t, LO, Z - G2 + 1) + _box(Y + G2 - 1, HI, Z - G2 - t, Z - G2 + 1)
@@ -823,7 +833,7 @@ def lip_post(T, a, b):
         holes(sill_tab, SILL_HOLES, SILL_HOLE_W, a2, b2)
     T = _from_manifold(m)
     if b > NSL_B - 20:
-        T = level_cut(T, keep='below')
+        T = level_cut(T, keep='below', sw=lip, a=a, b=b)
     return T
 
 # ======================= printers =======================
@@ -993,6 +1003,15 @@ def split_run(sw, r0, r1, label, holes_fn=lambda cuts: [], n_min=1, caps=(), pos
             return pieces, cuts
     sys.exit(f'{label}: could not split into pieces that fit the {PR_["name"]}')
 
+# ---- closed ends: where a segment ends at a panel gap (the door line, the level split at the bottom of the door,
+#      the rear legs' square ends) it gets a solid end wall THK thick; joints between printed pieces stay open ----
+def filled_part(sw, a, b):
+    """The piece's outside shape from station a to b, filled in solid."""
+    return _tris_to_manifold(sw.part(a, b, [FILLED[id(p)] for p in sw.profs[a:b + 1]]).build(0, b - a))
+def close_cut(T, sw, a, b, band):
+    """Before a cut: fill the piece solid within band (the THK-thick layer just inside the cut face)."""
+    return _from_manifold(_tris_to_manifold(T) + (filled_part(sw, a, b) ^ band))
+
 # ---- how the front and rear are divided ----
 _caps = end_caps(front, xsF_body)
 BODY_CAPS = {(0, c) for c in _caps if c < I_LO}
@@ -1006,14 +1025,22 @@ def front_post(side):
             for e in ends: m = m + _tris_to_manifold(e)
             T = _from_manifold(m)
         T = apply_fixings(T, [ic for ic in POCKETS.get('front_' + side, []) if a < ic < b], front)
-        if (side == 'body' and b == I_HI) or (side == 'door' and a == I_LO):
-            T = door_trim(T, side)
-        if side == 'door' and FRONT_LIP and b > I_RUN:
-            T = level_cut(T, keep='above')
+        trim_a, trim_b = side == 'door' and a == I_LO, side == 'body' and b == I_HI
+        lvl = side == 'door' and FRONT_LIP and b > I_RUN
+        if trim_a or trim_b:
+            T = door_trim(T, side, a, b)
+        if lvl:
+            T = level_cut(T, keep='above', sw=front, a=a, b=b)
         return T
     return post
-def level_cut(T, keep):
-    """Split the corner at the bottom of the door: the flare keeps what is above, the lip what is below."""
+def level_cut(T, keep, sw, a, b):
+    """Split the corner at the bottom of the door: the flare keeps what is above, the lip what is below. The cut
+    face is closed."""
+    if keep == 'above':
+        band = _box(-4000.0, FRONT_WHEEL[0], Zb, Zb + THK)
+    else:                 # only round the corner, where the lip rises up the arch (not along its level top)
+        band = _box(RUN_Y0 - 5.0, 3000.0, Zb - SEAM_GAP - THK, Zb - SEAM_GAP)
+    T = close_cut(T, sw, a, b, band)
     m = _tris_to_manifold(T)
     if keep == 'above':   # in front of the wheel, nothing below the bottom of the door
         box = mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, FRONT_WHEEL[0] - 4000, Zb - 2000])
@@ -1026,7 +1053,8 @@ def level_cut(T, keep):
     return _from_manifold(out)
 def rear_post(T, a, b):
     T = apply_fixings(T, [ic for ic in POCKETS.get('rear', []) if a < ic < b], rear)
-    if a == 0 or b == NSR - 1:     # the legs end square, level with the bottoms of the metal strips
+    if a == 0 or b == NSR - 1:     # the legs end square, level with the bottoms of the metal strips (closed)
+        T = close_cut(T, rear, a, b, _box(-1000.0, 3000.0, R_LEG_BOTTOM, R_LEG_BOTTOM + THK))
         T = _from_manifold(_tris_to_manifold(T) - _box(-1000.0, 3000.0, -1000.0, R_LEG_BOTTOM))
     return T
 

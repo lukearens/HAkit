@@ -17,6 +17,8 @@ OUT = os.path.abspath(_pos[0]) if _pos else os.path.dirname(HERE)
 # ======================= settings (mm unless noted) =======================
 # --- shared ---
 FLARE_OUT     = 45.0   # how far both front and rear flares stand out from the body side
+LEAN_IN       = 5.0    # seen from the front, the flares' outer edge leans in towards the body lower down, by this
+                       #     angle from vertical (degrees; 0 = straight up and down). They stand out FLARE_OUT at the top
 THK           = 3.0    # wall thickness
 HOLE_D        = 6.5    # fixing hole size (6.5 = M6 / 1/4in, 5.0 = M5 / 3/16in rivet)
 TAPER_LEN     = 0.0    # no longer used: the front flare's ends now narrow like the rear legs and end square
@@ -355,6 +357,7 @@ def front_profile(f=1.0, sb=None, sm=0.0):
     wv = np.maximum(w_in(ss), THK)
     wv[1:-1] += 0.01*(-1.0)**np.arange(1, len(wv)-1)
     front_profile.last_clip = (clip_s, float(s_ft), float(s_B))   # this shape's clip hole and foot
+    front_profile.last_clip_ok = bool(len(room))                   # ... and whether a clip head fits under the face
     if main:
         front_profile.foot = (float(s_ft), float(s_B)); front_profile.clip_s = clip_s
         front_profile.lip_bottom = w_lb
@@ -377,7 +380,17 @@ def fp(f, sb=None, sm=0.0):
         p = front_profile(*key); _fp_cache[key] = p[::-1] if FLIP else p
         q = front_profile.last_out; FILLED[id(_fp_cache[key])] = q if polyarea(q) > 0 else q[::-1]
         FACE[id(_fp_cache[key])] = q[1:NFACE + 1].copy()     # the outer face, from the body out to the lip
+        CLIPS[id(_fp_cache[key])] = (front_profile.last_clip[0], front_profile.last_clip_ok)
     return _fp_cache[key]
+CLIPS = {}            # id(profile) -> (where its clip hole goes across the foot, whether a clip head fits there)
+def lean_in(z, z_top, ws0):
+    """Lean the outer edge in lower down (LEAN_IN): for a station whose edge is at height z (the flare's top edge at
+    z_top), with ws0 mm of stretch it would otherwise get, return (f for fp: how far the profile stands out, as a
+    share between its least and FLARE_OUT; the stretch it keeps). Stretch goes first, then the profile shrinks."""
+    total = FLARE_OUT + ws0 - np.tan(np.radians(max(LEAN_IN, 0.0)))*max(z_top - z, 0.0)
+    if total >= FLARE_OUT - 1e-6: return 1.0, total - FLARE_OUT
+    fo = max(round(total*2)/2, _FO_MIN + 4.0)
+    return min((fo - _FO_MIN)/(FLARE_OUT - _FO_MIN), 1.0), 0.0
 FACE = {}
 FILLED = {}           # id(profile) -> its outside shape, filled in (for the closed ends of each piece)
 fprof = fp(1.0)
@@ -671,12 +684,15 @@ if REAR:
     tapR = rear.taper()
     sbR = rear_reach(PR, nR)
     smR = rear_metal_start(PR, nR)
-    rear.profs = [fp(1.0) if abs(sb - S_B) < 0.25 and not sm else fp(1.0, sb, sm) for sb, sm in zip(sbR, smR)]
+    _lnR = [lean_in(z, PR[:, 1].max(), 0.0)[0] for z in PR[:, 1]]      # the legs lean in lower down
+    rear.profs = [fp(1.0) if abs(sb - S_B) < 0.25 and not sm and f >= 1 else fp(f, sb, sm)
+                  for sb, sm, f in zip(sbR, smR, _lnR)]
     NSR = len(PR)
-    rear.clip_s = np.array([clip_at(sb) for sb in sbR])
-    # fixings where the clip hole is all on the metal and clear of the cut-off ends
+    rear.clip_s = np.array([CLIPS[id(p)][0] for p in rear.profs])
+    # fixings where the clip hole is all on the metal, a clip head fits under the face, and clear of the cut-off ends
     _zc = PR[:, 1] + rear.clip_s*nR[:, 1]
-    legs_ok = (rear.clip_s - HOLE_D/2 >= smR + 2.0) & (_zc >= R_LEG_BOTTOM + HOLE_D/2 + 8)
+    legs_ok = ((rear.clip_s - HOLE_D/2 >= smR + 2.0) & (_zc >= R_LEG_BOTTOM + HOLE_D/2 + 8)
+               & np.array([CLIPS[id(p)][1] for p in rear.profs]))
 
 # ---- the front flare's back end (behind the wheel, down to the sill) ends like the rear flare's legs: standing out
 #      full height, narrowing on the body as the rear legs narrow towards their feet, and cut off level and closed ----
@@ -699,8 +715,14 @@ sbF = np.where(_back, np.interp(front.arc, _lg_d, _lg_w, right=S_B), S_B)
 if not FRONT_LIP:                                        # no lip: the front end ends the same way
     sbF = np.where(~_back, np.interp(front.arc[-1] - front.arc, _lg_d, _lg_w, right=S_B), sbF)
 tapF = np.ones_like(tapF)
-front.profs = [fp(t) if sb >= S_B - 0.25 else fp(1.0, sb) for t, sb in zip(tapF, sbF)]
-front.wstretch = (X_FLAT - FLARE_OUT - xsF)*tapF
+# lower down the outer edge leans in (LEAN_IN), from the flat outer line at the top of the arch
+Z_TOP_F = float(front.P[:, 1].max())
+_lnF = [lean_in(z, Z_TOP_F, w) for z, w in zip(front.P[:, 1], X_FLAT - FLARE_OUT - xsF)]
+front.profs = [(fp(1.0) if sb >= S_B - 0.25 else fp(1.0, sb)) if f >= 1 else fp(f, min(sb, S_B))
+               for (f, _), sb in zip(_lnF, sbF)]
+front.wstretch = np.array([w for _, w in _lnF])
+front.clip_s = np.array([CLIPS[id(p)][0] for p in front.profs])
+_clip_fits_F = np.array([CLIPS[id(p)][1] for p in front.profs])
 
 # ======================= DOOR LINE (front) =======================
 # The front wheel arch is cut into the door: over the top of the arch the door's bottom edge IS the arch
@@ -724,9 +746,9 @@ I_HI = min(int(np.where(_cab)[0][-1]) + 1, NSF - 1)    # cab run: 0..I_HI
 if tapF[max(I_LO - 8, 0)] < 1 - 1e-9:
     sys.exit('The end taper reaches the door line - shorten "End taper length".')
 _door_clear = 25.0
-ok_front = (tapF >= 1 - 1e-9) & (sbF >= S_B - 0.25) & ((front.arc < front.arc[I_LO] - _door_clear) | (front.arc > front.arc[I_HI] + _door_clear))
+ok_front = (tapF >= 1 - 1e-9) & (sbF >= S_B - 0.25) & _clip_fits_F & ((front.arc < front.arc[I_LO] - _door_clear) | (front.arc > front.arc[I_HI] + _door_clear))
 if FRONT_LIP:   # only where the clip hole stays on the door's piece (above the bottom of the door)
-    ok_front &= front.P[:, 1] + CLIP_S*front.n[:, 1] - HOLE_D/2 - 3 >= Zb
+    ok_front &= front.P[:, 1] + front.clip_s*front.n[:, 1] - HOLE_D/2 - 3 >= Zb
 _ease_sweeps = {}
 def _inset_sweep(c):
     """The flare's outer shape shrunk by c mm, around the door line (for rounding over the joint edges)."""
@@ -821,9 +843,10 @@ if FRONT_LIP:
     _dflat = X_FLAT - FLARE_OUT - DOOR_SIDE_X                # out to the flare's flat outer line
     _ws = np.r_[_ws + _u*_dflat, (1 - _ue)*_ws[-1] + _dflat, X_FLAT - FLARE_OUT - _cx]
     lip = Sweep3(P3L, S3L, W3L, None, taper_ends=(False, False))
-    lip.wstretch = _ws
     tapL = lip.taper()
-    lip.profs = [fp(t) for t in tapL]
+    _lnL = [lean_in(z, Z_TOP_F, w) for z, w in zip(P3L[:, 2], _ws)]   # leans in like the front flare it joins
+    lip.wstretch = np.array([w for _, w in _lnL])
+    lip.profs = [fp(t) if f >= 1 else fp(f, S_B) for t, (f, _) in zip(tapL, _lnL)]
     NSL = len(P3L)
     lip_ok = np.zeros(NSL, bool)                           # no clips in the foot: it mounts on the tab
     # The tab: a plate from the top of the lip in under the bumper, sloping with the underside (the scan: ~1 in 5

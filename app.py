@@ -57,6 +57,9 @@ GROUPS = [
      'rear flares and bumper lip. Drag the handles in the cross-section to shape the face.', 'controls': [
         dict(name='FLARE_OUT', label='Stands out', unit='mm', kind='slider', default=45.0, min=20, max=100, step=1,
              help='How far the flares and lip stand off the body.'),
+        dict(name='LEAN_IN', label='Lean in lower down', unit='°', kind='slider', default=5.0, min=0, max=15, step=0.5,
+             help='Seen from the front, the flares\' outer edge leans in towards the body lower down, by this angle '
+                  'from vertical. They stand out the full amount at the top. 0 = straight up and down.'),
         dict(name='FACE_ANGLE', label='Face angle', unit='°', kind='slider', default=35.0, min=15, max=70, step=1,
              help='Slope of the outer face, measured out from the body side.'),
         dict(name='FACE_C1', label='Curve near body', unit='mm', kind='slider', default=0.0, min=-20, max=30, step=0.5,

@@ -19,8 +19,7 @@ OUT = os.path.abspath(_pos[0]) if _pos else os.path.dirname(HERE)
 FLARE_OUT     = 45.0   # how far both front and rear flares stand out from the body side
 THK           = 3.0    # wall thickness
 HOLE_D        = 6.5    # fixing hole size (6.5 = M6 / 1/4in, 5.0 = M5 / 3/16in rivet)
-TAPER_LEN     = 70.0   # length (mm, along the arch) over which each end fades down into the body (0 = square ends)
-TAPER_SMOOTH  = 50.0   # how gently the ends fade: 0 = straight ramp, 50 = smooth, 100 = extra gentle
+TAPER_LEN     = 70.0   # length (mm, along the arch) over which the back end of each front flare fades down into the body
 # --- front flares ---
 # outer profile (front and rear use exactly the same shape)
 FACE_ANGLE    = 35.0   # slope of the outer face, degrees out from the body side
@@ -31,7 +30,6 @@ FACE_U2       = 0.667
 REACH_IN      = 10.0   # how far the lip hangs into the wheel opening (min 5)
 HOLES_PER_SEG = 2      # clips / bolts per printed piece
 # --- front flares ---
-END_ABOVE_EDGE = 0.0   # where the flare ends: mm above the bottom edge of the body panel at each end of the arch
 SEGMENTS      = 1      # minimum printed pieces per front flare (more are added automatically to fit the printer)
 # --- rear flares ---
 REAR          = 1      # 1 = also make rear flares
@@ -62,6 +60,7 @@ WHEEL_LIP     = 1      # make the 3MF for the bumper lip (both halves)
 FLANGE_W, LIP_DROP, ANG0, ANG1, R_FLARE_OUT, R_LEG_BOTTOM, R_GAP, R_LEG_KICK = 30.0, 14.0, 8.0, 176.0, 45.0, 300.0, 40.0, 0.0
 FACE_CURVE, R_LIP_DROP, R_LEG_LIP, TAB_DEPTH = 0.0, 8.0, 25.0, 22.0
 LIP_DOOR_GAP, SEAM_OUT, SEAM_BLEND = 35.0, 45.0, 90.0
+TAPER_SMOOTH, END_ABOVE_EDGE = 50.0, 0.0   # no longer used: one simple taper; the ends sit on the body's bottom edge
 MOUNT = 1          # was: 0 = bolt pockets (removed); every part now mounts on clips + tape
 
 for _kv in _sets:   # overrides from the UI / command line, e.g. --set FLARE_OUT=60
@@ -109,10 +108,9 @@ FIT = fitment()
 def smoothstep(t): t = np.clip(t, 0, 1); return t*t*(3 - 2*t)
 def smootherstep(t): t = np.clip(t, 0, 1); return t*t*t*(t*(6*t - 15) + 10)
 def taper_curve(t):
-    """How the ends fade in (0 at the tip, 1 at full size), set by TAPER_SMOOTH."""
-    t = np.clip(t, 0, 1); a = float(np.clip(TAPER_SMOOTH, 0, 100)) / 50.0
-    if a <= 1: return (1 - a)*t + a*smoothstep(t)                  # straight ramp -> smooth
-    a -= 1; return (1 - a)*smoothstep(t) + a*smootherstep(smoothstep(t))   # smooth -> extra gentle
+    """How the end fades in (0 at the tip, 1 at full size): one gentle curve, rising steadily from the tip and
+    easing into full size, with no S-bend."""
+    t = np.clip(t, 0, 1); return t*(2 - t)
 def polyarea(p): return 0.5*np.sum(p[:,0]*np.roll(p[:,1],-1) - np.roll(p[:,0],-1)*p[:,1])
 def offset_loop(ctr):
     d = np.gradient(ctr, axis=0); d /= np.linalg.norm(d, axis=1, keepdims=True)
@@ -239,10 +237,10 @@ EDGE_Z_REAR, EDGE_Z_FRONT = 304.7, 268.9
 def _arch_z(t): return FRONT_WHEEL[1] + 1000*np.interp(t, ang, r)*np.sin(np.radians(t))
 _tt = np.arange(0.0, 177.01, 0.25)
 _zz = _arch_z(_tt)
-ANG0 = float(_tt[np.argmax(_zz >= EDGE_Z_REAR + END_ABOVE_EDGE)])
-_fr = np.where((_tt > 90) & (_zz >= EDGE_Z_FRONT + END_ABOVE_EDGE))[0]
+ANG0 = float(_tt[np.argmax(_zz >= EDGE_Z_REAR)])
+_fr = np.where((_tt > 90) & (_zz >= EDGE_Z_FRONT))[0]
 ANG1 = float(_tt[_fr[-1]]) if len(_fr) else 177.0
-FRONT_END_Z = EDGE_Z_REAR + END_ABOVE_EDGE      # height of the back end of the front flare on the body
+FRONT_END_Z = EDGE_Z_REAR      # height of the back end of the front flare on the body
 keep = (ang >= ANG0-6) & (ang <= ANG1+6)
 ang, r, xb = ang[keep], r[keep], xb[keep]
 def smooth(v, k=7):
@@ -496,7 +494,7 @@ ZU = min(R_EDGE_Z, R_TOP - S_B_MIN)      # the profile's arch-edge line along th
 S_B_TOP = min(S_B, R_TOP - ZU)           # how far onto the body the face reaches along the top run
 # The metal beside the rear wheel, side view, measured from the scan (tools: a depth map of body.npy):
 R_PANEL_BOTTOM_Z = 359.5                 # bottom of both strips; below it there is no metal
-R_LEG_BOTTOM = R_PANEL_BOTTOM_Z + END_ABOVE_EDGE   # the legs end here, cut level
+R_LEG_BOTTOM = R_PANEL_BOTTOM_Z                  # the legs end here, cut level
 EDGE_F = (853.0, 500.0)                  # inner edges of the strips (the opening's sides); both lean ~25 deg
 EDGE_B = (1329.5, 500.0)
 STRIP_F_OUT = ((768.5, 365.0), (793.0, 500.0))     # front edge of the strip ahead of the wheel
@@ -603,7 +601,7 @@ _rings = [front.P[i] + front.profs[i][:, :1]*front.n[i] for i in range(NSF)]
 _cab = np.array([np.any((r[:, 0] > Y_SHUT + G2 - 2) & (r[:, 1] < DOOR_Z - G2 + 2)) for r in _rings])
 _door = np.array([np.any((r[:, 0] < Y_SHUT - G2 + 2) | (r[:, 1] > DOOR_Z + G2 - 2)) for r in _rings])
 if not _cab.any() or not _door.any() or np.argmax(_door) < 1:
-    sys.exit('The front flare ends too high to split at the door line - lower "Ends above body edge".')
+    sys.exit('The front flare ends too high to split at the door line.')
 I_LO = int(np.argmax(_door)) - 1                       # door run: I_LO..end
 I_HI = min(int(np.where(_cab)[0][-1]) + 1, NSF - 1)    # cab run: 0..I_HI
 if tapF[max(I_LO - 8, 0)] < 1 - 1e-9:

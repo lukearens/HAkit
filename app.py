@@ -51,10 +51,6 @@ GROUPS = [
         dict(name='TAPER_LEN', label='Taper length', unit='mm', kind='slider', default=70.0, min=0, max=150, step=5,
              help='How far the back end of each front flare takes to fade down into the body (0 = square end). '
                   'The rear legs always end square, level with the metal beside the wheel.'),
-        dict(name='TAPER_SMOOTH', label='Taper smoothness', unit='', kind='slider', default=50.0, min=0, max=100, step=5,
-             help='0 = straight ramp, 50 = smooth, 100 = extra gentle.'),
-        dict(name='END_ABOVE_EDGE', label='Rear ends above body edge', unit='mm', kind='slider', default=0.0, min=0, max=80, step=1,
-             help='Where the back end of each front flare and the rear legs stop, above the bottom edge of the body.'),
     ]},
     {'id': 'lip', 'title': 'Bumper lip', 'icon': 'lip', 'note': 'An under-lip below the front bumper with the same profile. '
      'It runs level under the door to the wheel arch, where it rounds up into the front flare.', 'controls': [

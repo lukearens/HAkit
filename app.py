@@ -95,7 +95,7 @@ GROUPS = [
         dict(name='MOUNT', label='Style', kind='choice', default=1,
              options=[{'value': 1, 'label': 'Hidden clips'}, {'value': 0, 'label': 'Bolt pockets'}],
              help='Hidden: a mounting foot on the body with push-in trim clips + tape (OE style). '
-                  'Bolt pockets: recessed pockets with washer seats.'),
+                  'Bolt pockets: bolts go in from the outside through recessed pockets in the face, heads just below the surface.'),
         dict(name='HOLES_PER_SEG', label='Fixings per piece', unit='', kind='slider', default=2, min=0, max=4, step=1,
              help='Clips or bolts per printed piece (0 = tape only).'),
         dict(name='HOLE_D', label='Hole size', unit='mm', kind='slider', default=6.5, min=3, max=12, step=0.5,

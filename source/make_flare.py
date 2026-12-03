@@ -31,6 +31,9 @@ REACH_IN      = 10.0   # how far the lip hangs into the wheel opening (min 5)
 HOLES_PER_SEG = 2      # clips / bolts per printed piece
 MOUNT_TAB     = 40.0   # width of the hidden mounting tab (foot) under each flare, from the face's edge on the body
                        #     in towards the opening (never past the body's edge); the clips go through it
+JOINT_LEN     = 20.0   # print joints: one piece has a sleeve this long that slides inside the next one's shell, with
+                       #     two bumps that click into dimples so they hold still while the glue sets (0 = plain butt joints)
+JOINT_GAP     = 0.25   # clearance between the sleeve and the shell it slides into
 # --- front flares ---
 SEGMENTS      = 1      # minimum printed pieces per front flare (more are added automatically to fit the printer)
 # --- rear flares ---
@@ -359,7 +362,9 @@ def fp(f, sb=None, sm=0.0):
     if key not in _fp_cache:
         p = front_profile(*key); _fp_cache[key] = p[::-1] if FLIP else p
         q = front_profile.last_out; FILLED[id(_fp_cache[key])] = q if polyarea(q) > 0 else q[::-1]
+        FACE[id(_fp_cache[key])] = q[1:NFACE + 1].copy()     # the outer face, from the body out to the lip
     return _fp_cache[key]
+FACE = {}
 FILLED = {}           # id(profile) -> its outside shape, filled in (for the closed ends of each piece)
 fprof = fp(1.0)
 _FO_MIN = 2*face_shape.lip_radius(THK) + 1.5
@@ -464,13 +469,14 @@ def hole_patch(sw, hole, rings, i0):
 
 
 NSF = len(CF)
-def spots(cuts, per, sw, margin, ok):
+def spots(cuts, per, sw, margin, ok, lead=0.0):
     """Evenly spread fixing positions per piece, only on stations allowed by ok (bool per station:
     full size, clear of the door line), kept margin mm away from the piece ends."""
     res = []
     for k in range(len(cuts)-1):
         a_, b_ = cuts[k], cuts[k+1]
-        idx = [i for i in range(a_, b_+1) if ok[i] and sw.arc[i] - sw.arc[a_] >= margin and sw.arc[b_] - sw.arc[i] >= margin]
+        m0 = margin + (lead if k > 0 else 0.0)      # the next piece's sleeve comes in at this end: clips clear of it
+        idx = [i for i in range(a_, b_+1) if ok[i] and sw.arc[i] - sw.arc[a_] >= m0 and sw.arc[b_] - sw.arc[i] >= margin]
         if not idx or per <= 0: continue
         lo, hi = idx[0], idx[-1]
         for q in range(per):
@@ -485,7 +491,7 @@ def pocket_choice(name, sw, ok):
     def fn(cuts):
         POCKETS[name] = []
         if HOLES_PER_SEG > 0:
-            POCKETS[name] = spots(cuts, HOLES_PER_SEG, sw, HOLE_D/2 + 10, ok)
+            POCKETS[name] = spots(cuts, HOLES_PER_SEG, sw, HOLE_D/2 + 10, ok, lead=max(JOINT_LEN - 6.0, 0.0))
         return []
     return fn
 
@@ -986,22 +992,120 @@ def preview_cuts(sw, r0, r1, n_min=1, caps=()):
         c = choose_cuts(sw, r0, r1, n, caps)
         if c: return c
     return [r0, r1]
-def split_run(sw, r0, r1, label, holes_fn=lambda cuts: [], n_min=1, caps=(), post=None):
-    """Use the fewest pieces for which every piece fits the printer, oriented for least support."""
+def split_run(sw, r0, r1, label, holes_fn=lambda cuts: [], n_min=1, caps=(), post=None, keep=None):
+    """Use the fewest pieces for which every piece fits the printer, oriented for least support. Neighbouring
+    pieces are joined by a keyed sleeve (keep: what the run's own cuts leave, applied to each sleeve)."""
     for n in range(max(1, n_min), 25):
         cuts = choose_cuts(sw, r0, r1, n, caps)
         if cuts is None: continue
         holes = holes_fn(cuts)
-        pieces = []
+        Ts = []
         for k in range(len(cuts)-1):
             T = sw.build(cuts[k], cuts[k+1], holes, ())
             if post: T = post(T, cuts[k], cuts[k+1])
+            Ts.append(T)
+        for k in range(1, len(cuts)-1):
+            Ts[k-1], Ts[k] = add_joint(sw, cuts[k-1], cuts[k], cuts[k+1], Ts[k-1], Ts[k], keep)
+        pieces = []
+        for T in Ts:
             P, info = orient(T)
             if P is None: break
             pieces.append((P, info))
         else:
             return pieces, cuts
     sys.exit(f'{label}: could not split into pieces that fit the {PR_["name"]}')
+
+# ---- print joints: the earlier piece carries a sleeve that slides JOINT_LEN mm into the next piece, hugging the
+#      inside of its shell (and sitting on its mounting foot) with JOINT_GAP clearance. Two bumps on the sleeve click
+#      into dimples inside the next piece's face, so the pieces cannot slide while the glue sets. All hidden inside.
+KEY_R, KEY_H = 3.0, 1.0      # key bump: sphere radius, and how far it stands up off the sleeve
+def _section(sw, i, outline):
+    """A profile (or its filled outline) at station i as a 2D shape, with that station's outer-line stretch."""
+    p = np.asarray(outline, float).copy(); wm = max(sw.profs[i][:, 1].max(), 1e-6)
+    st = sw.wstretch[i] if sw.wstretch is not None else 0.0
+    p[:, 1] *= 1 + (st or 0.0)/wm
+    return mf.CrossSection([p], mf.FillRule.EvenOdd), 1 + (st or 0.0)/wm
+def _sleeve_band(sw, i):
+    g = JOINT_GAP
+    S, _ = _section(sw, i, sw.profs[i]); F, _ = _section(sw, i, FILLED[id(sw.profs[i])])
+    J = mf.JoinType.Round
+    inner = mf.CrossSection.square([2000.0, 2000.0]).translate([-REACH_IN + THK + g, -1000.0])   # not round the lip's curl
+    return (S.offset(g + THK, J, 2.0, 24) - S.offset(g, J, 2.0, 24)) ^ F ^ inner
+def _to_world(sw, i, j, sec):
+    """Loft a 2D shape from station i's frame to station j's (a ruled slab, like the shell between stations)."""
+    m = mf.Manifold.extrude(sec, 1.0)
+    fa, fb = sw.frame(i), sw.frame(j)
+    flip = np.dot(np.cross(fa[1], fa[2]), fb[0] - fa[0]) < 0
+    def warp(V):
+        V = np.asarray(V, float); t = V[:, 2:3]
+        if flip: t = 1 - t
+        pa = fa[0] + V[:, 0:1]*fa[1] + V[:, 1:2]*fa[2]
+        pb = fb[0] + V[:, 0:1]*fb[1] + V[:, 1:2]*fb[2]
+        return (1 - t)*pa + t*pb
+    return m.warp_batch(warp)
+def add_joint(sw, a, c, b, Ta, Tb, keep=None):
+    """Join piece a..c (gets the sleeve) to piece c..b (gets the dimples)."""
+    if JOINT_LEN <= 0: return Ta, Tb
+    lim = min(sw.arc[c] + JOINT_LEN, sw.arc[c] + 0.5*(sw.arc[b] - sw.arc[c]))
+    j = int(max(c + 1, np.searchsorted(sw.arc, lim, side='right') - 1))
+    i0 = max(a, c - 1)
+    bands = {i: _sleeve_band(sw, i) for i in range(i0, j + 1)}
+    sl = None
+    for i in range(i0, j):
+        sec = bands[i] ^ bands[i + 1]
+        if sec.is_empty(): continue
+        m = _to_world(sw, i, i + 1, sec)
+        sl = m if sl is None else sl + m
+    if sl is None: return Ta, Tb
+    if i0 < c:            # where it starts, inside the earlier piece, it is fused to that piece's shell
+        J = mf.JoinType.Round
+        inner = mf.CrossSection.square([2000.0, 2000.0]).translate([-REACH_IN + THK + JOINT_GAP, -1000.0])
+        fz = [(_section(sw, i, sw.profs[i])[0].offset(THK + JOINT_GAP, J, 2.0, 24) ^ _section(sw, i, FILLED[id(sw.profs[i])])[0] ^ inner)
+              for i in (i0, c)]
+        sl = sl + _to_world(sw, i0, c, fz[0] ^ fz[1])
+    if keep is not None: sl = keep(sl)
+    mb = _tris_to_manifold(Tb)
+    sl = sl - mb                                   # (only ever a sliver: the sleeve is built clear of the shell)
+    # keys: on the face, at the middle of the sleeve
+    im = int(np.searchsorted(sw.arc, 0.5*(sw.arc[c] + sw.arc[j]))); im = min(max(im, c + 1), j)
+    face = np.asarray(FACE.get(id(sw.profs[im]), []), float)
+    bumps = None
+    if len(face) > 3:
+        F2, k_ = _section(sw, im, FILLED[id(sw.profs[im])])
+        f2 = face.copy(); f2[:, 1] *= k_
+        al = np.r_[0, np.cumsum(np.linalg.norm(np.diff(f2, axis=0), axis=1))]
+        base, sd, wd = sw.frame(im)
+        filled = filled_part(sw, c, j)
+        for u in (0.5, 0.8):
+            q = np.array([np.interp(u*al[-1], al, f2[:, 0]), np.interp(u*al[-1], al, f2[:, 1])])
+            kk = min(int(np.searchsorted(al, u*al[-1])), len(f2) - 1); kk = max(kk, 1)
+            tv = f2[kk] - f2[kk - 1]; nv = np.array([tv[1], -tv[0]]) / max(np.linalg.norm(tv), 1e-9)
+            probe = q + 0.5*nv
+            if any(_inside(pp, probe) for pp in F2.to_polygons()): nv = -nv   # point outwards
+            ctr2 = q - (THK + JOINT_GAP + KEY_R - KEY_H)*nv
+            ctr = base + ctr2[0]*sd + ctr2[1]*wd
+            bump = mf.Manifold.sphere(KEY_R, 32).translate(ctr) ^ filled
+            dimple = mf.Manifold.sphere(KEY_R + JOINT_GAP, 32).translate(ctr)
+            if (bump ^ (mb - dimple)).volume() > 0.05: continue      # no room here: leave this key out
+            mb = mb - dimple
+            bumps = bump if bumps is None else bumps + bump
+    if bumps is not None: sl = sl + bumps
+    if keep is not None: sl = keep(sl)
+    ma = _tris_to_manifold(Ta) + sl
+    ma, mb = _solid_only(ma), _solid_only(mb)
+    return _from_manifold(ma), _from_manifold(mb)
+def _solid_only(m):
+    """Drop the zero-thickness slivers booleans can leave."""
+    parts = [q for q in m.decompose() if q.volume() > 1.0]
+    out = parts[0]
+    for q in parts[1:]: out = out + q
+    return out
+def _inside(poly, pt):
+    poly = np.asarray(poly); x, y = pt; n = len(poly); c = False
+    for k in range(n):
+        x1, y1 = poly[k]; x2, y2 = poly[(k + 1) % n]
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1)*(x2 - x1)/(y2 - y1): c = not c
+    return c
 
 # ---- closed ends: where a segment ends at a panel gap (the door line, the level split at the bottom of the door,
 #      the rear legs' square ends) it gets a solid end wall THK thick; joints between printed pieces stay open ----
@@ -1033,6 +1137,17 @@ def front_post(side):
             T = level_cut(T, keep='above', sw=front, a=a, b=b)
         return T
     return post
+def keep_front(side):
+    """What the door line and the level cut leave of a front piece, for the joint sleeves."""
+    Y, Z, LO, HI = Y_SHUT, DOOR_Z, -1000.0, 3000.0
+    def keep(m):
+        if side == 'body': m = m ^ _box(Y + G2, HI, LO, Z - G2)
+        else:
+            m = m - _box(Y - G2, HI, LO, Z + G2)
+            if FRONT_LIP:
+                m = m - mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, FRONT_WHEEL[0] - 4000, Zb - 2000])
+        return m
+    return keep
 def level_cut(T, keep, sw, a, b):
     """Split the corner at the bottom of the door: the flare keeps what is above, the lip what is below. The cut
     face is closed."""
@@ -1151,9 +1266,9 @@ def sup_text(info):
 per_wheel = {}
 if want_front:
     pb, cb = split_run(front, 0, I_HI, 'Front flare (cab part)', pocket_choice('front_body', front, ok_front),
-                       caps=BODY_CAPS, post=front_post('body'))
+                       caps=BODY_CAPS, post=front_post('body'), keep=keep_front('body'))
     pd, cd = split_run(front, I_LO, NSF - 1, 'Front flare (door part)', pocket_choice('front_door', front, ok_front),
-                       n_min=SEGMENTS, caps=DOOR_CAPS, post=front_post('door'))
+                       n_min=SEGMENTS, caps=DOOR_CAPS, post=front_post('door'), keep=keep_front('door'))
     n_pk = len(POCKETS.get('front_body', [])) + len(POCKETS.get('front_door', []))
     pieces = [(P, info, 'cab') for P, info in pb] + [(P, info, 'door') for P, info in pd]
     print(f'FRONT: {len(pieces)} pieces per side, split at the door line ({len(pb)} on the cab, {len(pd)} on the door); ' +
@@ -1168,7 +1283,8 @@ if want_front:
             per_wheel[f'FRONT_{side}'] = items
 if want_rear:
     pieces, cr = split_run(rear, 0, NSR - 1, 'Rear flare', pocket_choice('rear', rear, legs_ok),
-                           n_min=R_SEGMENTS, post=rear_post)
+                           n_min=R_SEGMENTS, post=rear_post,
+                           keep=lambda m: m - _box(-1000.0, 3000.0, -1000.0, R_LEG_BOTTOM))
     n_pk = len(POCKETS.get('rear', []))
     print(f'REAR: {len(pieces)} pieces per side; the legs sit on the metal strips beside the wheel ({sbR[0]:.0f} / {sbR[-1]:.0f} mm wide) '
           f'and end square at their bottoms ({R_LEG_BOTTOM:.0f} mm); along the top it hangs to {ZU:.0f} mm, below the opening\'s edge ({R_EDGE_Z:.0f}), outside the tyre; '
@@ -1194,7 +1310,8 @@ if _fr['rear_flare_gap'] is not None and _fr['rear_flare_gap'] < 40:
           + (f"only {_g:.0f} mm under" if _g >= 0 else f"{-_g:.0f} mm up into") +
           " the flare's top run at the scan's ride height - set Rear ride height to match your truck")
 if want_lip:
-    pl, cl = split_run(lip, 0, NSL - 1, 'Bumper lip', pocket_choice('lip', lip, lip_ok), post=lip_post)
+    pl, cl = split_run(lip, 0, NSL - 1, 'Bumper lip', pocket_choice('lip', lip, lip_ok), post=lip_post,
+                      keep=lambda m: m - mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, DOOR_FRONT_Y - LIP_FLUSH_AT, Zb - SEAM_GAP]))
     n_pk = len(POCKETS.get('lip', []))
     print(f'BUMPER LIP: {len(pl)} pieces per half, from the middle of the front round the corner, '
           f'hanging under the bumper on a {LIP_TAB:g} mm tab ({len(TAB_HOLES)} holes per half up into the bumper + tape), '

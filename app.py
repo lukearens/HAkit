@@ -115,6 +115,10 @@ GROUPS = [
         dict(name='MATERIAL', label='Filament', kind='choice', default=0,
              options=[{'value': 0, 'label': 'PETG HF'}, {'value': 1, 'label': 'ASA'}],
              help='Print settings are filled in for this filament. ASA handles sun and heat best.'),
+        dict(name='JOINT_LEN', label='Joint sleeve length', unit='mm', kind='slider', default=20.0, min=0, max=30, step=1,
+             help='Where a flare is split into printed pieces, one piece has a sleeve this long that slides inside the '
+                  'next, with two bumps that click into dimples so the pieces hold still while the glue sets. '
+                  'Hidden inside the flare. 0 = plain butt joints.'),
         dict(name='WHEEL_FL', label='Front left', kind='toggle', default=1, help='Make the 3MF for this flare.'),
         dict(name='WHEEL_FR', label='Front right', kind='toggle', default=1, help='Make the 3MF for this flare.'),
         dict(name='WHEEL_RL', label='Rear left', kind='toggle', default=1, help='Make the 3MF for this flare.'),

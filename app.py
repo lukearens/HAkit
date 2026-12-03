@@ -53,11 +53,8 @@ GROUPS = [
              help='The same at the back. The scanned truck sits low at the rear; 4WD trucks sit higher. Measure from the '
                   'top of the rear tyre to the metal edge above it and match "Room above, rear".'),
     ]},
-    {'id': 'profile', 'title': 'Front flares', 'icon': 'profile', 'note': 'The profile is shared by the front flares, rear '
-     'flares and bumper lip. Drag the handles in the cross-section to shape the face. The ends narrow like the rear '
-     "flare's legs and end square and closed.", 'controls': [
-        dict(name='FRONT', label='Front flares', kind='toggle', default=1,
-             help='Make the front flares. The profile below still shapes the rear flares and the lip when this is off.'),
+    {'id': 'profile', 'title': 'Profile', 'icon': 'profile', 'note': 'The cross-section shared by the front flares, '
+     'rear flares and bumper lip. Drag the handles in the cross-section to shape the face.', 'controls': [
         dict(name='FLARE_OUT', label='Stands out', unit='mm', kind='slider', default=45.0, min=20, max=100, step=1,
              help='How far the flares and lip stand off the body.'),
         dict(name='FACE_ANGLE', label='Face angle', unit='°', kind='slider', default=35.0, min=15, max=70, step=1,
@@ -70,6 +67,10 @@ GROUPS = [
              help='How far the rounded lip hangs past the edge of the body (into the wheel opening, or below the bumper).'),
         dict(name='THK', label='Wall thickness', unit='mm', kind='slider', default=3.0, min=2, max=6, step=0.5,
              help='Plastic thickness of the shell.'),
+    ]},
+    {'id': 'front', 'title': 'Front flares', 'icon': 'front', 'note': 'Flares round the front wheel openings, '
+     "shaped by the Profile card above. The ends narrow like the rear flare's legs and end square and closed.", 'controls': [
+        dict(name='FRONT', label='Front flares', kind='toggle', default=1, help='Make the front flares.'),
     ]},
     {'id': 'rear', 'title': 'Rear flares', 'icon': 'rear', 'controls': [
         dict(name='REAR', label='Rear flares', kind='toggle', default=1, help='Make the rear flares too.'),

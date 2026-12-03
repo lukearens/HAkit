@@ -60,6 +60,7 @@ function hideToast() { $('#toast').hidden = true; }
 // ------------------------------------------------------------------ icons
 const ICONS = {
   profile: '<path d="M3 20c0-8 6-14 14-14h4"/><path d="M7 20c0-5.5 4-10 10-10h4" opacity=".5"/>',
+  front: '<path d="M3 19a9 9 0 0 1 18 0"/><path d="M7 19a5 5 0 0 1 10 0" opacity=".5"/>',
   ends: '<path d="M3 17h6c4 0 6-6 12-6"/><path d="M3 21h18" opacity=".5"/>',
   lip: '<rect x="3" y="6" width="18" height="8" rx="2"/><path d="M4 18h16" />',
   rear: '<path d="M4 19V11l3-4h10l3 4v8"/><path d="M8 19a4 4 0 0 1 8 0"/>',
@@ -120,7 +121,7 @@ function buildSidebar() {
         const cb = $('input', el);
         cb.onchange = () => setValue(c.name, cb.checked ? 1 : 0);
         controls[c.name] = { def: c, set: (v) => (cb.checked = !!v) };
-        if (!master && (c.name === 'FRONT_LIP' || c.name === 'REAR' || c.name === 'VISOR')) { master = c.name; el.classList.add('master'); }
+        if (!master && (c.name === 'FRONT' || c.name === 'FRONT_LIP' || c.name === 'REAR' || c.name === 'VISOR')) { master = c.name; el.classList.add('master'); }
       } else if (c.kind === 'choice') {
         el.innerHTML = `<div class="ctl-row"><span class="ctl-label">${c.label}${help}</span></div>
           <div class="seg">${c.options.map((o) => `<button data-v="${o.value}">${o.label}</button>`).join('')}</div>`;

@@ -139,7 +139,8 @@ svg { display: block; }
 }
 .help:hover { color: var(--text); border-color: var(--muted); }
 .help .tip {
-  display: none; position: absolute; left: 22px; top: -6px; width: 230px; z-index: 30;
+  /* fixed, so it isn't clipped by the scrolling sidebar and shows over the 3D view; app.js places it */
+  display: none; position: fixed; width: 230px; z-index: 50;
   background: #1d222a; border: 1px solid var(--line2); border-radius: 10px; padding: 9px 10px;
   color: #cfd5de; font-weight: 400; font-size: 11.5px; line-height: 1.45; box-shadow: 0 12px 30px rgba(0,0,0,.45);
 }

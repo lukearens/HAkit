@@ -10,6 +10,15 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const SVGNS = 'http://www.w3.org/2000/svg';
 
+// help tooltips are position: fixed (so the scrolling sidebar can't clip them): place each beside its "?"
+document.addEventListener('mouseover', (e) => {
+  const h = e.target.closest && e.target.closest('.help'); if (!h) return;
+  const t = h.querySelector('.tip'); if (!t) return;
+  const r = h.getBoundingClientRect();
+  t.style.left = `${r.right + 8}px`;
+  t.style.top = `${clamp(r.top - 6, 8, window.innerHeight - t.offsetHeight - 8)}px`;
+});
+
 const state = {
   schema: null,
   values: {},

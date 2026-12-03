@@ -43,9 +43,8 @@ R_SEGMENTS    = 1      # minimum printed pieces per rear flare
 # --- front bumper lip ---
 FRONT_LIP     = 1      # 1 = lower lip on the front bumper (same profile), and the front flares run forward along the
                        #     bottom of the door to meet it
-SEAM_GAP      = 3.0    # the lip and the flare meet at the door's front shut line with this gap (OEM-style split)
-SEAM_OUT      = 18.0   # how far both parts stand out right at the seam: they ease down to it so the door can swing open
-SEAM_BLEND    = 90.0   # length (mm) each part takes to ease from the full profile down to the seam profile
+SEAM_GAP      = 3.0    # the lip and the flare meet at the door's front shut line with this gap, full size on both
+                       #     sides like a panel gap (both sit below the door opening, so nothing swings there)
 F_CORNER      = 60.0   # corner radius where the front flare turns forward along the bottom of the door
 # --- wheels and tyres (stock HA3/HA4: 145R12 = 145/80R12 on 12 x 3.5 ET40, 4 x 100) ---
 TYRE_W        = 145.0  # tyre section width, mm (the 145 in 145/80R12)
@@ -62,7 +61,7 @@ WHEEL_LIP     = 1      # make the 3MF for the bumper lip (both halves)
 # older names still accepted from saved settings
 FLANGE_W, LIP_DROP, ANG0, ANG1, R_FLARE_OUT, R_LEG_BOTTOM, R_GAP, R_LEG_KICK = 30.0, 14.0, 8.0, 176.0, 45.0, 300.0, 40.0, 0.0
 FACE_CURVE, R_LIP_DROP, R_LEG_LIP, TAB_DEPTH = 0.0, 8.0, 25.0, 22.0
-LIP_DOOR_GAP = 35.0
+LIP_DOOR_GAP, SEAM_OUT, SEAM_BLEND = 35.0, 45.0, 90.0
 
 for _kv in _sets:   # overrides from the UI / command line, e.g. --set FLARE_OUT=60
     _k, _v = _kv.split('=', 1)
@@ -204,14 +203,10 @@ class Sweep:
         parts = [T] + [np.array(hole_patch(self, hh, rings, i0)) for hh in holes]
         parts += [np.array(e) for (ei, e) in extras if i0 <= ei <= i1]
         return np.vstack(parts)
-    seam_end = None       # (floor, length): the last end eases down to profile size `floor` (0..1) at the seam
     def taper(self):
         a0, a1 = self.taper_ends
         d = np.minimum(self.arc if a0 else np.full_like(self.arc, np.inf), (self.arc[-1] - self.arc) if a1 else np.inf)
         t = np.ones_like(d) if TAPER_LEN <= 0 else taper_curve(d / TAPER_LEN)
-        if self.seam_end:
-            f0, L = self.seam_end
-            t = np.minimum(t, f0 + (1 - f0)*taper_curve((self.arc[-1] - self.arc) / max(L, 1.0)))
         return t
 
 class Sweep3(Sweep):
@@ -337,8 +332,7 @@ def fp(f, sb=None):
     return _fp_cache[key]
 fprof = fp(1.0)
 _FO_MIN = 2*face_shape.lip_radius(THK) + 1.5
-SEAM_OUT = float(np.clip(SEAM_OUT, _FO_MIN, FLARE_OUT))
-SEAM_F = (SEAM_OUT - _FO_MIN) / max(FLARE_OUT - _FO_MIN, 1e-6)   # profile size (0..1) where the lip meets the flare
+SEAM_ALIGN = 90.0     # length (mm) over which the lip's end is eased (~1 mm) to line up exactly with the flare's end
 M = len(fprof)
 # The body side varies by up to ~1.5 mm along the middle of the arch. Use one flat plane there so the long
 # pieces lie perfectly flat on the plate (the tape fills the small gap); only the curved ends follow the body.
@@ -362,8 +356,8 @@ if FRONT_LIP:
     narc = max(8, int(Rc*abs(a1_ - a0_)/2.5))
     arcp = np.array([C_ + Rc*np.array([np.cos(q), np.sin(q)]) for q in np.linspace(a0_, a1_, narc)[1:]])
     y_end = DOOR_FRONT_Y + SEAM_GAP/2
-    if arcp[-1, 0] - y_end < SEAM_BLEND*0.5 + 20:
-        sys.exit('The door-bottom run is too short - shorten "Seam blend" or make the door-bottom corner smaller.')
+    if arcp[-1, 0] - y_end < 20:
+        sys.exit('The door-bottom run is too short - make the door-bottom corner smaller.')
     nrun = int((arcp[-1, 0] - y_end)/2.5)
     runp = np.c_[np.linspace(arcp[-1, 0], y_end, nrun + 1)[1:], np.full(nrun, Zb)]
     n_arc = (C_ - arcp); n_arc /= np.linalg.norm(n_arc, axis=1, keepdims=True)
@@ -376,7 +370,6 @@ if FRONT_LIP:
     xsF_body = np.r_[xsF_body[:ic_ + 1], xb_arc, np.full(nrun, DOOR_SIDE_X)]
     I_RUN = ic_ + narc - 1
 front = Sweep(CF, nF, xsF, None, taper_ends=(True, not FRONT_LIP))
-if FRONT_LIP: front.seam_end = (SEAM_F, SEAM_BLEND)
 tapF = front.taper()
 front.profs = [fp(t) for t in tapF]
 
@@ -753,43 +746,23 @@ if FRONT_LIP:
     S3L = np.c_[_k[:, None]*_n, np.ones(len(L2))]; S3L /= np.linalg.norm(S3L, axis=1, keepdims=True)
     W3L = np.c_[_n, -_k]; W3L /= np.linalg.norm(W3L, axis=1, keepdims=True)
     lip = Sweep3(P3L, S3L, W3L, None, taper_ends=(False, False))
-    lip.seam_end = (SEAM_F, SEAM_BLEND)
     # line the lip's end up with the flare across the seam: the bumper face sits ~1 mm inside the door skin and its
     # bottom edge ~1 mm higher, so over the blend the lip's outer surface is eased out and its edge down to match
-    _u = smoothstep(1 - (lip.arc[-1] - lip.arc) / max(SEAM_BLEND, 1.0))
+    _u = smoothstep(1 - (lip.arc[-1] - lip.arc) / SEAM_ALIGN)
     P3L[:, 2] += _u*(DOOR_BOTTOM_EDGE_Z - P3L[-1, 2])
+    # and its end is squared off to the flare's end (profile upright, straight out from the door) so the gap is the
+    # same width all round the profile, like a panel gap
+    _S0 = np.array([0.0, 0.0, 1.0]); _W0 = np.array([np.sign(_n[-1, 0]) or 1.0, 0.0, 0.0])
+    S3L = (1 - _u)[:, None]*S3L + _u[:, None]*_S0; S3L /= np.linalg.norm(S3L, axis=1, keepdims=True)
+    W3L = (1 - _u)[:, None]*W3L + _u[:, None]*_W0; W3L /= np.linalg.norm(W3L, axis=1, keepdims=True)
+    lip.S3, lip.W3 = S3L, W3L
     lip.wstretch = _u*max(DOOR_SIDE_X - P3L[-1, 0], 0.0)
     tapL = lip.taper()
     lip.profs = [fp(t) for t in tapL]
     NSL = len(P3L)
     lip_ok = tapL >= 1 - 1e-9
-# The door is hinged at its front, so when it opens the front end of its flare piece swings forward and in.
-# Behind its visible end the lip is relieved (hidden) along the path that end takes, with 2 mm to spare.
-# The hinge isn't visible in the scan. Its axis is taken 5 mm inside the door skin and 25 mm behind the seam:
-# that is where it has to be for the stock door's own front edge to swing back and in, clear of the bumper end
-# 3 mm in front of it (as it does). The door opens to 80 degrees.
-HINGE_XY, DOOR_OPEN = np.array([DOOR_SIDE_X - 5.0, DOOR_FRONT_Y + 25.0]), 80.0
-_swing = {}
-def door_swing():
-    """Space the front end of the door's flare piece passes through as the door opens."""
-    if 'm' not in _swing:
-        i0 = int(np.argmax(front.arc >= front.arc[-1] - 160))
-        D = _tris_to_manifold(front.build(i0, NSF - 1))
-        hx, hy = HINGE_XY
-        parts = []
-        for th in np.arange(0.0, DOOR_OPEN + 0.01, 2.0):
-            for dy in (0.0, -2.0):
-                parts.append(D.translate([-hx, -hy, 0]).rotate([0, 0, -th]).translate([hx, hy + dy, 0]))
-        _swing['m'] = mf.Manifold.batch_boolean(parts, mf.OpType.Add)
-    return _swing['m']
 def lip_post(T, a, b):
     T = apply_fixings(T, [ic for ic in POCKETS.get('lip', []) if a < ic < b], lip)
-    if b >= NSL - 1 and FRONT_LIP:
-        m = _tris_to_manifold(T)
-        cut = m - door_swing()
-        if cut.volume() < m.volume() - 1e-3:
-            _swing['cut'] = m.volume() - cut.volume()
-            T = _from_manifold(cut)
     return T
 
 # ======================= printers =======================
@@ -1028,7 +1001,7 @@ if PROFILE_ONLY:
             'door': {'z': DOOR_Z, 'gap': DOOR_GAP, 'cut': door_cut_line(),
                      'lines': [[[DOOR_FRONT_Y, 1100], [DOOR_FRONT_Y, DOOR_BOTTOM_Z], [-1130, DOOR_BOTTOM_Z]],
                                [[Y_SHUT, DOOR_Z], [DOOR_REAR_Y, DOOR_Z], [DOOR_REAR_Y, 1100]]]},
-            'fixings': fx, 'fit': fit_report(), 'seam': {'y': DOOR_FRONT_Y, 'gap': SEAM_GAP, 'out': SEAM_OUT}}
+            'fixings': fx, 'fit': fit_report(), 'seam': {'y': DOOR_FRONT_Y, 'gap': SEAM_GAP}}
     if REAR:
         data.update({'rear_profile': (fp(1.0, S_B_TOP) if S_B_TOP < S_B - 0.5 else fprof).round(2).tolist(), 'rear_band': band(rear),
                      'rear_wheel': REAR_WHEEL.tolist(), 'rear_r': REAR_R, 'flat_side_z': FLAT_SIDE_Z,
@@ -1102,7 +1075,7 @@ if want_lip:
     pl, cl = split_run(lip, 0, NSL - 1, 'Bumper lip', pocket_choice('lip', lip, lip_ok), post=lip_post)
     n_pk = len(POCKETS.get('lip', []))
     print(f'BUMPER LIP: {len(pl)} pieces per half, from the middle of the front round the corner, '
-          f'meeting the flare at the door seam ({SEAM_GAP:g} mm gap, {SEAM_OUT:.0f} mm proud at the seam); ' +
+          f'meeting the flare at the door seam (full profile on both sides of a {SEAM_GAP:g} mm gap); ' +
           (f'{n_pk} clip holes per half in the mounting foot + tape' if n_pk and MOUNT == 1 else
            f'{n_pk} bolt pockets per half' if n_pk else 'no fixings (tape only)'))
     for i, (P, info) in enumerate(pl):

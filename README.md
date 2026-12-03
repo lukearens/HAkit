@@ -14,9 +14,9 @@ turned to their best printing side and laid out on plates.
   - The front flares follow the wheel arch, then turn forward along the bottom of the door.
   - The rear flares follow the metal edge of the opening and stay under a bed side folded out flat.
   - The bumper lip follows the bottom edge of the bumper round the front corners.
-- **An OEM-style seam.** The bumper lip and the front flare meet on the door's front shut line with a tight,
-  even gap. The door is hinged there, so both parts ease down to a slimmer shared profile at the seam. Behind the
-  seam the lip's end is relieved (hidden from view) along the path the door piece takes as the door opens.
+- **An OEM-style seam.** The bumper lip and the front flare meet on the door's front shut line at full size,
+  with an even gap like the truck's own panel gaps. The lip and the flare's run along the door hang below the door
+  opening, so the door swings clear above them.
 
   ![The seam on the door shut line](docs/seam.png)
 - **Wheels and tyres.** Enter tyre width, aspect ratio, wheel diameter, wheel width, offset (ET) and spacer
@@ -62,7 +62,7 @@ python app.py            # --port 9000 to pick a port, --no-open to not open a b
    - round handles: the curve;
    - diamond: how far it stands out, and how far the lip hangs into the opening.
 2. **Wheels & tyres:** enter your setup and check the coverage readout.
-3. **Bumper lip:** set the seam gap and how far the parts stand out where they meet.
+3. **Bumper lip:** set the gap where the lip meets the flare.
 4. **Make print files:** choose the printer, filament and which parts to make. You get one 3MF per flare (and one
    for the lip) in the `3mf` folder. Open them in Bambu Studio and print.
 
@@ -82,9 +82,6 @@ python app.py            # --port 9000 to pick a port, --no-open to not open a b
 - **Tyre width on wider rims.** Tyre widths on other rims use the usual rule: about 0.4 in of tyre width per
   1 in of rim width. Real sidewalls vary by brand.
 - **"Room above".** This is measured at the scan's ride height and does not include suspension travel.
-- **Door hinge.** The scan doesn't show the hinge. Its axis is placed where the stock door's front edge has to swing
-  to clear the bumper (5 mm inside the skin, 25 mm behind the seam). Open the door slowly the first time. If the
-  pieces touch, lower **Stand-out at the seam**.
 
 ## Project layout
 

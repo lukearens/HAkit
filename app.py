@@ -60,12 +60,8 @@ GROUPS = [
         dict(name='FRONT_LIP', label='Bumper lip', kind='toggle', default=1,
              help='Add the bumper lip and run the front flares along the bottom of the door.'),
         dict(name='SEAM_GAP', label='Seam gap', unit='mm', kind='slider', default=3.0, min=1.5, max=8, step=0.5,
-             help="The lip and the flare meet on the door's front shut line with this gap, like the panel gaps on the truck."),
-        dict(name='SEAM_OUT', label='Stand-out at the seam', unit='mm', kind='slider', default=18.0, min=12, max=45, step=1,
-             help='The door is hinged at the seam, so the front end of its piece swings forward a little as it opens. '
-                  'Both parts ease down to this size where they meet; behind the seam the lip is relieved (hidden) for the swing.'),
-        dict(name='SEAM_BLEND', label='Seam blend length', unit='mm', kind='slider', default=90.0, min=40, max=200, step=5,
-             help='How long each part takes to ease from the full profile down to the seam size.'),
+             help="The lip and the flare meet on the door's front shut line at full size with this gap, like the truck's own panel gaps. "
+                  "Both sit below the door opening, so the door swings clear above them."),
         dict(name='F_CORNER', label='Door corner radius', unit='mm', kind='slider', default=60.0, min=40, max=120, step=1,
              help='Roundness where the front flare turns forward along the bottom of the door.'),
     ]},

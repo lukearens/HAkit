@@ -33,27 +33,18 @@ turned to their best printing side and laid out on plates.
 
 ## Quick start
 
-You need **Python 3.10 or newer** ([python.org](https://www.python.org/downloads/)). Bambu Studio is optional but
-recommended: with it installed, the 3MFs carry complete printer settings.
+**1. Get the prerequisites.**
+- Install [Python](https://www.python.org/downloads/) (3.10 or newer).
+- Download this app: the green **Code** button at the top of this page, then **Download ZIP**, then unzip it.
 
-**Windows:** double-click **`Start Flare Studio.bat`**.
+**2. Run the app.** In the unzipped folder, double-click **`Start Flare Studio.bat`**. On a Mac or Linux, run
+`./start.sh` instead.
 
-**macOS / Linux:**
+The app opens in your browser. The first start takes a minute and needs an internet connection: it installs two
+Python packages and loads the 3D viewer. Everything runs on your own computer and nothing is uploaded.
 
-```sh
-./start.sh
-```
-
-The first start installs the two Python packages it needs (`numpy`, `manifold3d`). The app then opens in your
-browser at `http://localhost:8765`. It runs only on your computer and nothing is uploaded. The 3D view loads
-three.js from a CDN, so the first start needs an internet connection.
-
-To run it by hand:
-
-```sh
-pip install -r requirements.txt
-python app.py            # --port 9000 to pick a port, --no-open to not open a browser
-```
+Optional: install [Bambu Studio](https://bambulab.com/en/download/studio) too, so the print files carry complete
+printer settings.
 
 ## Using it
 
@@ -68,19 +59,14 @@ python app.py            # --port 9000 to pick a port, --no-open to not open a b
 
 **Export** saves your design as a small `.json` file you can share with other Acty owners. **Import** loads one.
 
-## Fitting
-
-1. Print in **PETG HF**, or in **ASA** if you want the parts to last in the sun.
-2. Push trim clips into the mounting foot.
-3. Put automotive double-sided tape along the foot.
-4. Offer each piece up, mark the clip holes, and drill.
-5. Press the pieces on. Their ends butt together.
-
 ## Accuracy notes
 
 - **Scan.** The scan is of one HA4. HA3 bodies are the same shape, but check the fit before drilling.
-- **Tyre width on wider rims.** Tyre widths on other rims use the usual rule: about 0.4 in of tyre width per
-  1 in of rim width. Real sidewalls vary by brand.
+- **Tyre width on other rims.** A tyre's listed width (the 145 in 145/80R12) is measured on one particular rim
+  width. On a wider rim the sidewalls are pulled further apart, so the tyre gets wider. The app adds about 10 mm of
+  tyre width for every inch of extra rim width, and takes it off for a narrower rim. This is the tyre industry's
+  standard estimate for tyre size charts. Real tyres vary a little by brand, so check the maker's spec for a
+  tight fit.
 - **"Room above".** This is measured at the scan's ride height and does not include suspension travel.
 
 ## Project layout

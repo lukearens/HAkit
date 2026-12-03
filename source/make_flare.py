@@ -41,10 +41,10 @@ R_FOLD_CLEAR  = 8.0    # clearance under a bed side folded out flat
 R_SEGMENTS    = 1      # minimum printed pieces per rear flare
 # --- front bumper lip ---
 FRONT_LIP     = 1      # 1 = an under-lip below the front bumper (same profile, on a tab under the bumper). It runs on
-                       #     back under the door, and the front flares sweep down into it there
-SEAM_GAP      = 3.0    # level gap between the flare on the door and the lip that runs on under it
+                       #     level under the door to the wheel arch, where it turns up into the front flare
+SEAM_GAP      = 3.0    # level gap between the flare on the door and the lip under it
 LIP_TAB       = 30.0   # how far the lip's mounting tab reaches in under the bumper
-F_CORNER      = 60.0   # corner radius where the front flare turns forward along the bottom of the door
+F_CORNER      = 60.0   # corner radius where the front of the arch turns forward into the lip
 # --- wheels and tyres (stock HA3/HA4: 145R12 = 145/80R12 on 12 x 3.5 ET40, 4 x 100) ---
 TYRE_W        = 145.0  # tyre section width, mm (the 145 in 145/80R12)
 TYRE_AR       = 80.0   # aspect ratio, % (the 80 in 145/80R12)
@@ -341,46 +341,45 @@ _top = xsF.max(); _flat = np.where(np.abs(xsF - _top) < 1.5)[0]
 xsF = xsF.copy(); _a, _b = _flat[0], _flat[-1]
 xsF[_a:_b+1] = _top
 xsF[:_a] += _top - xsF_body[_a]; xsF[_b+1:] += _top - xsF_body[_b]
-I_RUN = None          # first station of the straight run along the bottom of the door (bumper lip on)
+I_RUN = None          # first station of the corner where the front flare turns forward into the lip (bumper lip on)
 if FRONT_LIP:
-    # Instead of fading out at the bumper corner, the flare turns forward round a rounded corner and runs along the
-    # bottom of the door, fading out just behind the door's front seam (the door is hinged there).
+    # The flare comes straight on down the front of the arch and turns forward round a rounded corner at the lip's
+    # height, so its bottom edge carries on as the bottom of the lip, level under the door. The level plane at the
+    # bottom of the door splits the corner: above is the flare's piece on the door, below (SEAM_GAP lower) the
+    # lip's, which is fixed. Everything on the door is above everything fixed, so the door swings clear.
     Zb, Rc = DOOR_BOTTOM_EDGE_Z, F_CORNER
-    _cz = (CF + Rc*nF)[:, 1] - (Zb + Rc)
+    S_B_FULL = float(front_profile.outer[0, 0])
+    DROP_FULL = S_B_FULL + SEAM_GAP                   # the lip's top is SEAM_GAP below the door
+    Z_LIP = Zb - DROP_FULL                            # the lip's bottom edge, level under the door
+    # the scan's arch edge stops ~35 mm above the bottom of the door: carry it on straight down to the lip
+    _t = CF[-1] - CF[-2]; _t /= np.linalg.norm(_t)
+    _k = np.arange(1, int((CF[-1, 1] - Z_LIP + 10)/(2.5*max(-_t[1], 0.2))) + 1)
+    CF = np.vstack([CF, CF[-1] + 2.5*_k[:, None]*_t]); nF = np.vstack([nF, np.tile(nF[-1], (len(_k), 1))])
+    xsF = np.r_[xsF, np.full(len(_k), xsF[-1])]; xsF_body = np.r_[xsF_body, np.full(len(_k), xsF_body[-1])]
+    _cz = (CF + Rc*nF)[:, 1] - (Z_LIP + Rc)
     _j = [i for i in range(len(CF) - 1, 0, -1) if CF[i, 0] < FRONT_WHEEL[0] and _cz[i] * _cz[i-1] <= 0]
-    if not _j: sys.exit('The front flare cannot turn along the door bottom - make "Door-bottom corner" smaller.')
+    if not _j: sys.exit('The front flare cannot turn forward into the lip - make "Lip corner radius" smaller.')
     ic_ = _j[0]
-    C_ = CF[ic_] + Rc*nF[ic_]; C_[1] = Zb + Rc
+    C_ = CF[ic_] + Rc*nF[ic_]; C_[1] = Z_LIP + Rc
     a0_ = np.arctan2(*(CF[ic_] - C_)[::-1]); a1_ = -np.pi/2
     if a1_ > a0_: a1_ -= 2*np.pi
     narc = max(8, int(Rc*abs(a1_ - a0_)/2.5))
     arcp = np.array([C_ + Rc*np.array([np.cos(q), np.sin(q)]) for q in np.linspace(a0_, a1_, narc)[1:]])
-    # Along the run the profile sweeps down below the door into the under-lip. The level plane at the bottom of the
-    # door splits it: above is the flare's piece on the door, below (SEAM_GAP lower) the lip's, which is fixed.
-    # Everything on the door is above everything fixed, so the door swings clear, and nothing meets the door's
-    # front shut line. The flare's front end finishes on top of the lip, behind the shut line.
-    S_B_FULL = float(front_profile.outer[0, 0])
-    DROP_FULL = S_B_FULL + SEAM_GAP                   # the lip's top is SEAM_GAP below the door
-    RUN_Y0, RUN_Y1 = float(arcp[-1, 0]), DOOR_FRONT_Y + 25.0
-    if RUN_Y0 - RUN_Y1 < 80:
-        sys.exit('The door-bottom run is too short - make the door-bottom corner smaller.')
-    def run_drop(y):
-        u = np.clip((RUN_Y0 - np.asarray(y, float)) / (RUN_Y0 - RUN_Y1), 0, 1)
-        return DROP_FULL*u*u*u*(u*(6*u - 15) + 10)
-    _yy = np.linspace(RUN_Y0, RUN_Y1, 4000)
-    y_end = float(_yy[np.argmax(run_drop(_yy) >= S_B_FULL - 8.0)])   # the door piece ends here, 8 mm tall (no thin tip)
-    nrun = int((arcp[-1, 0] - y_end)/2.5)
-    _ry = np.linspace(arcp[-1, 0], y_end, nrun + 1)[1:]
-    runp = np.c_[_ry, Zb - run_drop(_ry)]
+    RUN_Y0 = float(arcp[-1, 0])                       # the front of the corner: the lip is level from the door to here
+    if RUN_Y0 - DOOR_FRONT_Y < 60:
+        sys.exit('The lip corner reaches the front of the door - make "Lip corner radius" smaller.')
     n_arc = (C_ - arcp); n_arc /= np.linalg.norm(n_arc, axis=1, keepdims=True)
-    n_run = np.tile([0.0, 1.0], (nrun, 1))
     # body plane: from the arch's value round the corner to the flat door side
     u_ = smoothstep(np.linspace(0, 1, narc - 1))
     xs_arc = xsF[ic_] + u_*(DOOR_SIDE_X - xsF[ic_]); xb_arc = xsF_body[ic_] + u_*(DOOR_SIDE_X - xsF_body[ic_])
-    CF = np.vstack([CF[:ic_ + 1], arcp, runp]); nF = np.vstack([nF[:ic_ + 1], n_arc, n_run])
-    xsF = np.r_[xsF[:ic_ + 1], xs_arc, np.full(nrun, DOOR_SIDE_X)]
-    xsF_body = np.r_[xsF_body[:ic_ + 1], xb_arc, np.full(nrun, DOOR_SIDE_X)]
-    I_RUN = ic_ + narc - 1
+    # the lip's share of the arch: from the corner back up the straight while any of it is under the door
+    _up = [i for i in range(ic_, 0, -1) if CF[i + 1, 1] < Zb - SEAM_GAP]
+    LIP_UP = (CF[_up], nF[_up], xsF[_up])
+    CF = np.vstack([CF[:ic_ + 1], arcp]); nF = np.vstack([nF[:ic_ + 1], n_arc])
+    xsF = np.r_[xsF[:ic_ + 1], xs_arc]
+    xsF_body = np.r_[xsF_body[:ic_ + 1], xb_arc]
+    LIP_CORNER = (arcp[::-1], n_arc[::-1], xs_arc[::-1])
+    I_RUN = ic_ - len(_up)                            # the door piece is cut level from here on
 front = Sweep(CF, nF, xsF, None, taper_ends=(True, not FRONT_LIP))
 tapF = front.taper()
 front.profs = [fp(t) for t in tapF]
@@ -561,9 +560,8 @@ if tapF[max(I_LO - 8, 0)] < 1 - 1e-9:
     sys.exit('The end taper reaches the door line - shorten "End taper length".')
 _door_clear = 25.0
 ok_front = (tapF >= 1 - 1e-9) & ((front.arc < front.arc[I_LO] - _door_clear) | (front.arc > front.arc[I_HI] + _door_clear))
-if FRONT_LIP:   # along the run, only where the clip hole is still on the door's piece (above the bottom of the door)
-    _run = np.arange(len(front.P)) >= I_RUN
-    ok_front &= ~_run | (front.P[:, 1] + CLIP_S - HOLE_D/2 - 3 >= Zb)
+if FRONT_LIP:   # only where the clip hole stays on the door's piece (above the bottom of the door)
+    ok_front &= front.P[:, 1] + CLIP_S*front.n[:, 1] - HOLE_D/2 - 3 >= Zb
 _ease_sweeps = {}
 def _inset_sweep(c):
     """The flare's outer shape shrunk by c mm, around the door line (for rounding over the joint edges)."""
@@ -614,7 +612,7 @@ LIP_FLUSH_AT = 30.0     # the lip's top is flush with the bumper's bottom edge f
 if FRONT_LIP:
     # An under-lip: the profile hangs below the bumper's bottom edge (its top flush with the edge, its face carrying
     # the bumper face on down and out), held by a tab under the bumper. Round the corner and along the side it
-    # steps down SEAM_GAP to pass under the door, then runs on back under the door and sweeps up into the flare.
+    # steps down SEAM_GAP to pass under the door, runs on level under the door and turns up into the flare.
     LP = np.load(os.path.join(HERE, 'lip.npy'))           # px, py, nx, ny, edge z, lean
     _y_end = DOOR_FRONT_Y
     _past = np.where(LP[:, 1] > _y_end)[0]
@@ -641,11 +639,17 @@ if FRONT_LIP:
     W3L = (1 - _u)[:, None]*W3L + _u[:, None]*_W0; W3L /= np.linalg.norm(W3L, axis=1, keepdims=True)
     _ws = _u*max(DOOR_SIDE_X - P3L[-1, 0], 0.0)
     NSL_B = len(P3L)                                       # stations under the bumper
-    # on back under the door, exactly under the flare's run, to where the run starts
-    _ey = np.arange(DOOR_FRONT_Y + 2.5, RUN_Y0 - SEAM_GAP, 2.5)
-    P3L = np.vstack([P3L, np.c_[np.full(len(_ey), P3L[-1, 0]), _ey, Zb - run_drop(_ey)]])
-    S3L = np.vstack([S3L, np.tile(_S0, (len(_ey), 1))]); W3L = np.vstack([W3L, np.tile(_W0, (len(_ey), 1))])
-    _ws = np.r_[_ws, np.full(len(_ey), _ws[-1])]
+    # on back under the door, level, to the front of the flare's corner (the inside edge eases onto the door side,
+    # the outside stays put), then up round the corner and the front of the arch, exactly on the flare's path
+    _ey = np.arange(DOOR_FRONT_Y + 2.5, RUN_Y0 - 1.0, 2.5)
+    _ue = np.linspace(0, 1, len(_ey) + 2)[1:-1]
+    _xe = P3L[-1, 0] + _ue*(DOOR_SIDE_X - P3L[-1, 0])
+    _cp = np.vstack([LIP_CORNER[0], LIP_UP[0]]); _cn = np.vstack([LIP_CORNER[1], LIP_UP[1]])
+    _cx = np.r_[LIP_CORNER[2], LIP_UP[2]]
+    P3L = np.vstack([P3L, np.c_[_xe, _ey, np.full(len(_ey), Z_LIP)], np.c_[_cx, _cp]])
+    S3L = np.vstack([S3L, np.tile(_S0, (len(_ey), 1)), np.c_[np.zeros(len(_cp)), _cn]])
+    W3L = np.vstack([W3L, np.tile(_W0, (len(_ey) + len(_cp), 1))])
+    _ws = np.r_[_ws, (1 - _ue)*_ws[-1], np.zeros(len(_cp))]
     lip = Sweep3(P3L, S3L, W3L, None, taper_ends=(False, False))
     lip.wstretch = _ws
     tapL = lip.taper()
@@ -861,10 +865,10 @@ def front_post(side):
         return T
     return post
 def level_cut(T, keep):
-    """Split along the door run at the bottom of the door: the flare keeps what is above, the lip what is below."""
+    """Split the corner at the bottom of the door: the flare keeps what is above, the lip what is below."""
     m = _tris_to_manifold(T)
-    if keep == 'above':   # ahead of where the run starts, nothing below the bottom of the door
-        box = mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, RUN_Y0 - 4000, Zb - 2000])
+    if keep == 'above':   # in front of the wheel, nothing below the bottom of the door
+        box = mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, FRONT_WHEEL[0] - 4000, Zb - 2000])
     else:                 # from just in front of the shut line back, nothing above SEAM_GAP under the door
         box = mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, DOOR_FRONT_Y - LIP_FLUSH_AT, Zb - SEAM_GAP])
     parts = sorted((m - box).decompose(), key=lambda q: -q.volume())
@@ -999,7 +1003,7 @@ if want_lip:
     n_pk = len(POCKETS.get('lip', []))
     print(f'BUMPER LIP: {len(pl)} pieces per half, from the middle of the front round the corner, '
           f'hanging under the bumper on a {LIP_TAB:g} mm tab ({len(TAB_HOLES)} holes per half up into the bumper + tape), '
-          f'then on back under the door ({SEAM_GAP:g} mm below it), where the flare sweeps down into it')
+          f'then level under the door ({SEAM_GAP:g} mm below it) to the arch, where it rounds up into the flare')
     for i, (P, info) in enumerate(pl):
         print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}')
     per_wheel['FRONT_LIP'] = ([(f'Bumper lip right piece {i+1} of {len(pl)}', P) for i, (P, _) in enumerate(pl)] +

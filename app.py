@@ -56,16 +56,16 @@ GROUPS = [
              help='Where the back end of each front flare and the rear legs stop, above the bottom edge of the body.'),
     ]},
     {'id': 'lip', 'title': 'Bumper lip', 'icon': 'lip', 'note': 'An under-lip below the front bumper with the same profile. '
-     'It runs back under the door and the front flares sweep down onto it.', 'controls': [
+     'It runs level under the door to the wheel arch, where it rounds up into the front flare.', 'controls': [
         dict(name='FRONT_LIP', label='Bumper lip', kind='toggle', default=1,
              help='Add the under-lip. Off: the front flares end at the bottom of the arch instead.'),
         dict(name='SEAM_GAP', label='Gap under the door', unit='mm', kind='slider', default=3.0, min=1.5, max=8, step=0.5,
              help='The top of the lip stays this far below the bottom of the door, so the door never touches it. '
-                  'The flare on the door finishes on top of the lip with the same gap.'),
+                  'The front flare is split level with the bottom of the door, with the same gap.'),
         dict(name='LIP_TAB', label='Mounting tab', unit='mm', kind='slider', default=30.0, min=20, max=45, step=1,
              help='How far the tab on top of the lip reaches in under the bumper. Clips go up through it into the bumper.'),
-        dict(name='F_CORNER', label='Door corner radius', unit='mm', kind='slider', default=60.0, min=40, max=120, step=1,
-             help='Roundness where the front flare turns forward along the bottom of the door.'),
+        dict(name='F_CORNER', label='Lip corner radius', unit='mm', kind='slider', default=60.0, min=40, max=120, step=1,
+             help='Roundness where the front of the wheel arch turns forward into the lip.'),
     ]},
     {'id': 'wheels', 'title': 'Wheels & tyres', 'icon': 'wheel', 'note': 'Stock is 145R12 on 12 x 3.5 ET40. '
      'Shown on the truck and checked against the flares; the rear flare keeps clear of the tyre.', 'controls': [

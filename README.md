@@ -11,15 +11,16 @@ turned to their best printing side and laid out on plates.
 - **One profile for everything.** Front flares, rear flares and the bumper lip all share one cross-section. Drag
   its handles to change the face angle, the curve and how far it stands out.
 - **Fitted to the truck.** Everything is measured from a 3D scan of an HA4:
-  - The front flares follow the wheel arch, then turn forward along the bottom of the door.
+  - The front flares follow the wheel arch and round forward into the bumper lip.
   - The rear flares follow the metal edge of the opening and stay under a bed side folded out flat.
   - The bumper lip hangs under the bumper, round the front corners.
-- **Under-lip that the flares sweep into.** The bumper lip mounts underneath the bumper on a tab, with its top
-  flush with the bumper's bottom edge. Along the side it runs on back under the door, and the front flares come
-  down the front of the arch and sweep onto it. The top of the lip stays a few mm below the bottom of the door,
-  so the door never touches it. Turn the lip off and the front flares end at the bottom of the arch instead.
+- **Under-lip that flows into the flares.** The bumper lip mounts underneath the bumper on a tab, with its top
+  flush with the bumper's bottom edge. Along the side it runs level under the door to the wheel arch, where it
+  rounds up into the front flare as one line. The top of the lip stays a few mm below the bottom of the door,
+  and the flare is split level with the door bottom, so the door never touches it. Turn the lip off and the
+  front flares end at the bottom of the arch instead.
 
-  ![The front flare sweeping onto the under-lip](docs/seam.png)
+  ![The under-lip rounding up into the front flare](docs/seam.png)
 - **Wheels and tyres.** Enter tyre width, aspect ratio, wheel diameter, wheel width, offset (ET) and spacer
   thickness. The tyres are drawn on the truck, and the app tells you:
   - how far the flares cover the tyre (or how far it pokes out);

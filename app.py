@@ -73,6 +73,10 @@ GROUPS = [
     ]},
     {'id': 'rear', 'title': 'Rear flares', 'icon': 'rear', 'controls': [
         dict(name='REAR', label='Rear flares', kind='toggle', default=1, help='Make the rear flares too.'),
+        dict(name='R_TOP_DROP', label='Top run hangs down', unit='mm', kind='slider', default=40.0, min=0, max=60, step=1,
+             help='How far the top of the rear flare hangs below the top edge of the wheel opening. More looks as tall as '
+                  'the front flare (it stops there); less leaves more room over tyres that sit out past the flare - '
+                  'watch "Under rear flare" in Wheels & tyres.'),
         dict(name='R_FOLD_CLEAR', label='Gap under folded-flat side', unit='mm', kind='slider', default=8.0, min=3, max=25, step=1,
              help='Clearance below a bed side folded out flat. Along the top the face gets steeper to stay under it.'),
         dict(name='R_LEG_ANGLE', label='Leg angle', unit='°', kind='slider', default=25.0, min=0, max=40, step=1,

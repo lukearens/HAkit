@@ -38,6 +38,8 @@ REAR          = 1      # 1 = also make rear flares
 R_LEG_ANGLE   = 25.0   # lean of the front/back legs from vertical (25 = follows the metal strips beside the rear wheel)
 R_CORNER      = 60.0   # corner radius between top and legs
 R_FOLD_CLEAR  = 8.0    # clearance under a bed side folded out flat
+R_TOP_DROP    = 40.0   # how far the top run hangs below the top edge of the opening (mm; at most until its band is
+                       #     as tall as the front's profile). Less = more room over tyres that sit out past the flare
 R_SEGMENTS    = 1      # minimum printed pieces per rear flare
 # --- front bumper lip ---
 FRONT_LIP     = 1      # 1 = an under-lip below the front bumper (same profile, on a tab under the bumper). It runs on
@@ -525,8 +527,9 @@ TYRE_X_R = FIT['outer_x']                # outer sidewall of the rear tyre (stoc
 S_B = float(front_profile.outer[0, 0])   # how far the profile reaches onto the body at full size
 R_EDGE_Z = 544.0                         # top edge of the metal opening over the rear wheel (scan)
 S_B_MIN = max(-REACH_IN + 2*face_shape.lip_radius(THK) + 6.0, 8.0)   # least the steepest face can reach onto the body
-ZU = min(R_EDGE_Z, R_TOP - S_B)          # the profile's edge line along the top run: it hangs below the opening's
-                                         # edge so the band looks as tall as the front's (it passes outside the tyre)
+ZU = min(R_EDGE_Z, max(R_TOP - S_B, R_EDGE_Z - max(R_TOP_DROP, 0.0)))
+                                         # the profile's edge line along the top run: it hangs below the opening's
+                                         # edge (R_TOP_DROP), at most until the band looks as tall as the front's
 S_B_TOP = min(S_B, R_TOP - ZU)           # how far onto the body the face reaches along the top run
 # The metal beside the rear wheel, side view, measured from the scan (tools: a depth map of body.npy):
 R_PANEL_BOTTOM_Z = 359.5                 # bottom of both strips; below it there is no metal

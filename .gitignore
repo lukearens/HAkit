@@ -4,8 +4,7 @@ source/settings.json
 *.npz
 __pycache__/
 *.pyc
-# personal reference photos and old previews
-examples/
+# old previews and local renders
 docs/old/
 .claude/
 renders/

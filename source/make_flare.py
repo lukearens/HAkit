@@ -19,7 +19,7 @@ OUT = os.path.abspath(_pos[0]) if _pos else os.path.dirname(HERE)
 FLARE_OUT     = 45.0   # how far both front and rear flares stand out from the body side
 THK           = 3.0    # wall thickness
 HOLE_D        = 6.5    # fixing hole size (6.5 = M6 / 1/4in, 5.0 = M5 / 3/16in rivet)
-TAPER_LEN     = 70.0   # length (mm, along the arch) over which the back end of each front flare fades down into the body
+TAPER_LEN     = 0.0    # no longer used: the front flare's ends now narrow like the rear legs and end square
 # --- front flares ---
 # outer profile (front and rear use exactly the same shape)
 FACE_ANGLE    = 35.0   # slope of the outer face, degrees out from the body side
@@ -35,6 +35,7 @@ JOINT_LEN     = 20.0   # print joints: one piece has a sleeve this long that sli
                        #     two bumps that click into dimples so they hold still while the glue sets (0 = plain butt joints)
 JOINT_GAP     = 0.25   # clearance between the sleeve and the shell it slides into
 # --- front flares ---
+FRONT         = 1      # 1 = make the front flares
 SEGMENTS      = 1      # minimum printed pieces per front flare (more are added automatically to fit the printer)
 # --- rear flares ---
 REAR          = 1      # 1 = also make rear flares
@@ -75,6 +76,7 @@ MATERIAL      = 0      # 0 = PETG HF (change filament in Bambu Studio if you wan
 WHEEL_FL, WHEEL_FR, WHEEL_RL, WHEEL_RR = 1, 1, 1, 1   # which wheels to make 3MFs for
 WHEEL_LIP     = 1      # make the 3MF for the bumper lip (both halves)
 WHEEL_VISOR   = 1      # make the 3MF for the roof visor
+SHOW_SEAMS    = 0      # the app only: draw where the printed pieces join (no effect on the parts)
 # older names still accepted from saved settings
 FLANGE_W, LIP_DROP, ANG0, ANG1, R_FLARE_OUT, R_LEG_BOTTOM, R_GAP, R_LEG_KICK = 30.0, 14.0, 8.0, 176.0, 45.0, 300.0, 40.0, 0.0
 FACE_CURVE, R_LIP_DROP, R_LEG_LIP, TAB_DEPTH = 0.0, 8.0, 25.0, 22.0
@@ -674,6 +676,30 @@ if REAR:
     _zc = PR[:, 1] + rear.clip_s*nR[:, 1]
     legs_ok = (rear.clip_s - HOLE_D/2 >= smR + 2.0) & (_zc >= R_LEG_BOTTOM + HOLE_D/2 + 8)
 
+# ---- the front flare's back end (behind the wheel, down to the sill) ends like the rear flare's legs: standing out
+#      full height, narrowing on the body as the rear legs narrow towards their feet, and cut off level and closed ----
+def _leg_widths():
+    """How wide the rear flare's legs are on the body, by distance up from their feet (both legs averaged)."""
+    P_, N_ = rear_path(); sb_ = rear_reach(P_, N_)
+    arc_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P_, axis=0), axis=1))]
+    out = []
+    for P2, s2, a2 in ((P_, sb_, arc_), (P_[::-1], sb_[::-1], arc_[-1] - arc_[::-1])):
+        i0 = int(np.argmax(P2[:, 1] >= R_LEG_BOTTOM)); d = a2[i0:] - a2[i0]; w = np.minimum(s2[i0:], S_B)
+        k = int(np.argmax(w >= S_B - 0.5)) if (w >= S_B - 0.5).any() else len(w) - 1
+        out.append((d[:k + 1], w[:k + 1]))
+    grid = np.arange(0.0, max(o[0][-1] for o in out) + 2.5, 2.5)
+    return grid, np.mean([np.interp(grid, d, w, right=S_B) for d, w in out], axis=0)
+_lg_d, _lg_w = _leg_widths()
+F_END_Z = EDGE_Z_REAR                                    # the back end is cut off level here (the sill's bottom edge)
+F_FRONT_END_Z = EDGE_Z_FRONT                             # without the lip, the front end too (the bumper corner's edge)
+_back = front.arc < 0.5*front.arc[-1]
+sbF = np.where(_back, np.interp(front.arc, _lg_d, _lg_w, right=S_B), S_B)
+if not FRONT_LIP:                                        # no lip: the front end ends the same way
+    sbF = np.where(~_back, np.interp(front.arc[-1] - front.arc, _lg_d, _lg_w, right=S_B), sbF)
+tapF = np.ones_like(tapF)
+front.profs = [fp(t) if sb >= S_B - 0.25 else fp(1.0, sb) for t, sb in zip(tapF, sbF)]
+front.wstretch = (X_FLAT - FLARE_OUT - xsF)*tapF
+
 # ======================= DOOR LINE (front) =======================
 # The front wheel arch is cut into the door: over the top of the arch the door's bottom edge IS the arch
 # edge, and behind it the door's bottom shut line runs level at ~546.8 mm. The front flare is split the same
@@ -696,7 +722,7 @@ I_HI = min(int(np.where(_cab)[0][-1]) + 1, NSF - 1)    # cab run: 0..I_HI
 if tapF[max(I_LO - 8, 0)] < 1 - 1e-9:
     sys.exit('The end taper reaches the door line - shorten "End taper length".')
 _door_clear = 25.0
-ok_front = (tapF >= 1 - 1e-9) & ((front.arc < front.arc[I_LO] - _door_clear) | (front.arc > front.arc[I_HI] + _door_clear))
+ok_front = (tapF >= 1 - 1e-9) & (sbF >= S_B - 0.25) & ((front.arc < front.arc[I_LO] - _door_clear) | (front.arc > front.arc[I_HI] + _door_clear))
 if FRONT_LIP:   # only where the clip hole stays on the door's piece (above the bottom of the door)
     ok_front &= front.P[:, 1] + CLIP_S*front.n[:, 1] - HOLE_D/2 - 3 >= Zb
 _ease_sweeps = {}
@@ -877,6 +903,7 @@ _vz = roof_z(V_XREF, -1115.0 - _vs)
 _ys_ = np.arange(-1300.0, -850.0, 1.0); _sl = np.degrees(np.arctan(np.gradient(roof_z(V_XREF, _ys_), _ys_)))
 Y_ROOF_EDGE = float(_ys_[np.where((_ys_ > -1200) & (_sl > 40))[0].max()])   # where the roof turns down into the glass
 V_CORNER = float(np.clip(VISOR_CORNER, 5.0, VISOR_OUT - 20.0))
+V_CORNER_B = float(max(5.0, min(VISOR_CORNER, VISOR_DEPTH - VISOR_OUT - 40.0)))   # the back corners
 V_SR = VISOR_OUT - VISOR_DEPTH                                            # rear edge (s = mm forward of the roof edge)
 _vs = np.arange(V_SR - 50.0, 0.0, 0.5)
 _vsl = np.degrees(np.arctan(-np.gradient(roof_z(V_XREF, Y_ROOF_EDGE - _vs), _vs)))
@@ -884,34 +911,45 @@ _k = np.where(_vsl <= VISOR_SLOPE)[0]
 V_SP = max(float(_vs[_k.max()]) if len(_k) else V_SR, V_SR + 30.0)       # it leaves the roof here
 _vf = np.arange(V_SP, VISOR_OUT + 1.0, 0.5)
 _va = -VISOR_SLOPE + VISOR_KICK*smoothstep((_vf - (VISOR_OUT - V_KICK_LEN))/V_KICK_LEN)
-_vzf = float(roof_z(V_XREF, Y_ROOF_EDGE - V_SP)) + np.r_[0, np.cumsum(np.tan(np.radians(0.5*(_va[1:] + _va[:-1])))*np.diff(_vf))]
+# where it sits on the roof: a smooth curve fitted to the roof (the roof's ribs and bumps don't show through), meeting
+# the straight run at V_SP with the same height and slope
+_ps = np.arange(min(V_SR - 40.0, V_SP - 60.0), V_SP + 20.0, 2.5)
+_pc = np.polyfit(_ps - V_SP, roof_z(V_XREF, Y_ROOF_EDGE - _ps), 2)
+_pc[1] = -np.tan(np.radians(VISOR_SLOPE))               # same slope as the run at V_SP
+_pc[2] = float(np.polyval(np.polyfit(_ps - V_SP, roof_z(V_XREF, Y_ROOF_EDGE - _ps), 2), 0.0))
+_pc[0] = min(_pc[0], 0.0)                                # crowned (never dished)
+_vzf = float(_pc[2]) + np.r_[0, np.cumsum(np.tan(np.radians(0.5*(_va[1:] + _va[:-1])))*np.diff(_vf))]
 def v_lower_ref(s):
     s = np.asarray(s, float)
-    return np.where(s <= V_SP, roof_z(V_XREF, Y_ROOF_EDGE - np.minimum(s, V_SP)), np.interp(s, _vf, _vzf))
-def v_camber(x):
-    xc = min(abs(x), 500.0)
-    return float(roof_z(xc, Y_ROOF_EDGE - V_SP) - roof_z(V_XREF, Y_ROOF_EDGE - V_SP))
-def v_tip(x):
-    d = min(max(0.0, abs(x) - (V_XEND - V_CORNER)), V_CORNER)
-    return VISOR_OUT - (V_CORNER - np.sqrt(max(V_CORNER**2 - d**2, 0.0)))
-V_FLUTES = [V_SR + 45.0 + 22.0*k for k in range(5)]     # centres of the flutes across the back of the top
-def v_flutes(s):
-    out = np.zeros_like(s)
-    for c in V_FLUTES:
-        m = np.abs(s - c) < 7.0
-        out[m] += 1.5*0.5*(1 + np.cos(2*np.pi*(s[m] - c)/14.0))
-    return out
+    return np.where(s <= V_SP, np.polyval(_pc, np.minimum(s, V_SP) - V_SP), np.interp(s, _vf, _vzf))
+# The roof is a little higher in the middle (camber). The back of the visor follows it, as a smooth curve fitted to
+# the roof (so the roof's ribs and bumps never show), fading out towards the front: the front edge is straight and level.
+_cx = np.arange(0.0, 501.0, 10.0)
+_cz = np.array([roof_z(x_, Y_ROOF_EDGE - V_SP) for x_ in _cx]) - float(roof_z(0.0, Y_ROOF_EDGE - V_SP))
+V_CAMB = float(np.sum(_cz*_cx**2)/np.sum(_cx**4))      # height = V_CAMB * x^2 (negative: lower at the sides)
+def v_camber(x, s):
+    w = 1.0 - smoothstep((np.asarray(s, float) - V_SR)/(VISOR_OUT - V_SR))
+    return V_CAMB*(min(abs(x), V_XEND)**2 - V_XREF**2)*w
+def _round_cut(x, r):
+    d = min(max(0.0, abs(x) - (V_XEND - r)), r)
+    return r - np.sqrt(max(r**2 - d**2, 0.0))
+def v_tip(x): return VISOR_OUT - _round_cut(x, V_CORNER)        # front edge, with rounded corners seen from above
+def v_back(x): return V_SR + _round_cut(x, V_CORNER_B)          # back edge, the same
 V_NL, V_NR = 90, 10
-V_H0 = V_SR + 40.0                                       # the hollow starts here (the rear edge is solid)
+V_FEATHER = 120.0                                        # the back edge thickens over this length (the top keeps falling)
+V_NOSE = 5.0                                             # thickness at the very front edge
+V_TAPER = min(110.0, 0.6*VISOR_DEPTH)                    # it thins down to the front edge over this length
+def v_thick(s, s_r):
+    """Thickness: feathered at the back edge, full in the middle, tapering to the front edge."""
+    t = V_TAIL + (VISOR_THK - V_TAIL)*smoothstep((s - s_r)/V_FEATHER)
+    return np.minimum(t, V_NOSE + (VISOR_THK - V_NOSE)*smoothstep((VISOR_OUT - s)/V_TAPER))
 def visor_profile(x):
     """(outer, inner) cross-sections at x, in (s, z): s mm forward of the roof's front edge, z height."""
-    s_t = v_tip(x); dz = v_camber(x)
-    s = np.linspace(V_SR, s_t, V_NL)
-    lr = v_lower_ref(s) + dz
-    lo = lr.copy(); pad = s <= V_SP
-    lo[pad] = np.clip(roof_z(x, Y_ROOF_EDGE - s[pad]), lr[pad] - 3.0, lr[pad] + 2.0)   # sits on the roof
-    T = V_TAIL + (VISOR_THK - V_TAIL)*smoothstep((s - V_SR)/40.0)
-    up = lr + T - v_flutes(s)
+    s_t, s_r = v_tip(x), v_back(x)
+    s = np.linspace(s_r, s_t, V_NL)
+    lo = v_lower_ref(s) + v_camber(x, s)
+    T = v_thick(s, s_r)
+    up = lo + T
     def cap(p_lo, p_up, sgn):
         c = (p_lo + p_up)/2; r = np.linalg.norm(p_up - p_lo)/2
         a = np.linspace(0, np.pi, V_NR + 2)[1:-1]
@@ -921,17 +959,15 @@ def visor_profile(x):
     outer = np.vstack([np.c_[s, lo], nose, np.c_[s, up][::-1], tail])
     su = np.gradient(up, s)
     il, iu = lo + THK, up - THK*np.sqrt(1 + su**2)
-    sh = np.linspace(V_H0, s_t - VISOR_THK/2 - THK, V_NL)
+    room = np.where(T >= 2*THK + 2.0)[0]                 # the hollow: where there is room inside
+    h0, h1 = (s[room[0]] + 2.0, s[room[-1]] - 2.0) if len(room) > 1 else (s[V_NL//2] - 1.0, s[V_NL//2] + 1.0)
+    sh = np.linspace(h0, max(h1, h0 + 2.0), V_NL)
     il_ = np.interp(sh, s, il); iu_ = np.maximum(np.interp(sh, s, iu), il_ + 1.0)
-    # at the ends the hollow closes in a 45-degree peak (prints with no flat ceiling to bridge)
-    h_end = max(V_XEND - THK - abs(x), 0.0)*2.0
-    mid, h = (il_ + iu_)/2, np.minimum(iu_ - il_, max(h_end, 0.3))
-    il_, iu_ = mid - h/2, mid + h/2
     inner = np.vstack([np.c_[sh, il_], np.c_[sh, iu_][::-1]])
     return outer, inner
 def _v_stations(x0, x1):
     xa = np.r_[np.arange(0.0, V_XEND - V_CORNER, 5.0), np.linspace(V_XEND - V_CORNER, V_XEND, int(V_CORNER/2) + 1),
-               np.linspace(V_XEND - THK - VISOR_THK, V_XEND - THK, 12)]
+               V_XEND - V_FIN_T]
     xa = np.unique(np.r_[-xa, xa]); return xa[(xa >= x0 - 1e-6) & (xa <= x1 + 1e-6)]
 def _v_sweep(xs, which):
     P3 = np.c_[xs, np.full(len(xs), Y_ROOF_EDGE), np.zeros(len(xs))]
@@ -967,48 +1003,36 @@ def _heightfield(x0, x1, s0, s1, zb, step=2.5):
     T = np.array(tris)
     if np.einsum('ij,ij->i', T[:, 0], np.cross(T[:, 1], T[:, 2])).sum() < 0: T = T[:, [0, 2, 1]]
     return _tris_to_manifold(T)
-V_FIN_TABS = []                                          # (s centre, length) of the fin's tabs into the shelf
-def visor_fin():
-    """The right-hand fin: a flat tapered leg from the shelf's underside down onto the A-pillar, with two tabs on top."""
-    del V_FIN_TABS[:]
-    xf = V_XEND - V_FIN_T/2; dz = v_camber(xf)
-    low = lambda s: float(v_lower_ref(s) + dz)
-    pz = lambda s: float(roof_z(xf, Y_ROOF_EDGE - s))
-    s_a, s_c = -60.0, min(10.0, v_tip(V_XEND) - 25.0)
+V_XS = V_XEND - V_FIN_T                                  # the shelf ends here; the end plates cover the rest
+def _bez(P0, P1, P2, P3, n=40):
+    t = np.linspace(0, 1, n)[:, None]
+    return (1 - t)**3*P0 + 3*(1 - t)**2*t*P1 + 3*(1 - t)*t**2*P2 + t**3*P3
+def visor_end():
+    """The right-hand end plate: the shelf's own end shape, carried on down into a tapered leg onto the A-pillar. Its
+    front edge curves on from the shelf's top surface down to the foot; the back edge leaves the underside in a
+    generous curve. A keyed plug on its inside slides into the shelf's hollow end."""
+    xf = V_XS; sr = v_back(xf)
+    lo_ = lambda s: float(v_lower_ref(s) + v_camber(xf, s))
+    up_ = lambda s: lo_(s) + float(v_thick(np.array([s]), sr)[0])
+    pz = lambda s: float(roof_z(V_XEND - V_FIN_T/2, Y_ROOF_EDGE - s))
+    s_t = v_tip(xf)
+    s_a, s_c = max(-60.0, sr + 25.0), s_t - 12.0
     s_fr, s_ff = 52.0, 96.0
-    A, C = np.r_[s_a, low(s_a)], np.r_[s_c, low(s_c)]
+    A, C = np.r_[s_a, lo_(s_a)], np.r_[s_c, up_(s_c)]
     B, F = np.r_[s_fr, pz(s_fr) - 15.0], np.r_[s_ff, pz(s_ff) - 15.0]
     d = (B + F)/2 - (A + C)/2; d /= np.linalg.norm(d)
-    def along(s):
-        t = np.r_[1.0, low(s + 0.5) - low(s - 0.5)]; return t/np.linalg.norm(t)
-    def bez(P0, P1, P2, P3, n=40):
-        t = np.linspace(0, 1, n)[:, None]
-        return (1 - t)**3*P0 + 3*(1 - t)**2*t*P1 + 3*(1 - t)*t**2*P2 + t**3*P3
-    rear = bez(A, A + 0.55*np.linalg.norm(B - A)*along(s_a), B - 0.3*np.linalg.norm(B - A)*d, B)
-    front = bez(C, C + 0.45*np.linalg.norm(F - C)*along(s_c), F - 0.3*np.linalg.norm(F - C)*d, F)
-    top = np.array([(s, low(s)) for s in np.linspace(s_c, s_a, 40)])
-    poly = np.vstack([rear, front[::-1][:-1], top[1:-1]])
-    tabs = []
-    for u in (0.25, 0.7):
-        sc = s_a + u*(s_c - s_a); V_FIN_TABS.append((sc, 16.0))
-        tabs.append(np.array([(sc - 8.0, low(sc - 8.0) - 1.0), (sc + 8.0, low(sc + 8.0) - 1.0),
-                              (sc + 8.0, low(sc + 8.0) + THK + 3.0), (sc - 8.0, low(sc - 8.0) + THK + 3.0)]))
-    sec = _v_world2d(poly)
-    for t in tabs: sec = sec + _v_world2d(t)
-    fin = _v_extrude(sec, V_XEND - V_FIN_T, V_XEND)
-    fin = fin - _heightfield(V_XEND - V_FIN_T - 3.0, V_XEND + 3.0, s_fr - 25.0, s_ff + 25.0, 1000.0)
-    parts = sorted(fin.decompose(), key=lambda q: -q.volume())
-    return parts[0]
-def visor_slots(xsign):
-    """Slots in the shelf's underside for one fin's tabs (xsign +1 right, -1 left)."""
-    xf = V_XEND - V_FIN_T/2; dz = v_camber(xf); g = JOINT_GAP; out = None
-    for sc, ln in V_FIN_TABS:
-        q = np.array([(sc - ln/2 - g, float(v_lower_ref(sc - ln/2) + dz) - 5.0), (sc + ln/2 + g, float(v_lower_ref(sc + ln/2) + dz) - 5.0),
-                      (sc + ln/2 + g, float(v_lower_ref(sc + ln/2) + dz) + THK + 3.0 + g), (sc - ln/2 - g, float(v_lower_ref(sc - ln/2) + dz) + THK + 3.0 + g)])
-        m = _v_extrude(_v_world2d(q), V_XEND - V_FIN_T - g, V_XEND + 1.0)
-        if xsign < 0: m = m.mirror([1.0, 0, 0])
-        out = m if out is None else out + m
-    return out
+    def along(f, s):
+        t = np.r_[1.0, f(s + 0.5) - f(s - 0.5)]; return t/np.linalg.norm(t)
+    rear = _bez(A, A + 0.55*np.linalg.norm(B - A)*along(lo_, s_a), B - 0.3*np.linalg.norm(B - A)*d, B)
+    front = _bez(C, C + 0.5*np.linalg.norm(F - C)*along(up_, s_c), F - 0.35*np.linalg.norm(F - C)*d, F)
+    leg = np.vstack([rear, front[::-1]])
+    sec = mf.CrossSection([np.c_[Y_ROOF_EDGE - leg[:, 0], leg[:, 1]]], mf.FillRule.NonZero) + _v_world2d(visor_profile(xf)[0])
+    plate = _v_extrude(sec, V_XS, V_XEND)
+    plate = plate - _heightfield(V_XS - 3.0, V_XEND + 3.0, s_fr - 25.0, s_ff + 25.0, 1000.0)
+    plate = sorted(plate.decompose(), key=lambda q: -q.volume())[0]
+    L = max(JOINT_LEN, 12.0)
+    plug = _v_extrude(_v_ring(_v_common(V_XS - L, V_XS), -JOINT_GAP, -JOINT_GAP - THK), V_XS - L, V_XS + 1.0)
+    return plate + plug
 def _v_common(x0, x1):
     """The hollow that every station from x0 to x1 has (a sleeve built inside it fits all along)."""
     out = None
@@ -1060,14 +1084,14 @@ def visor_coupler(xc, L, A, B):
     c, A = _v_keys(xc, -1.0, L, c, A)
     return _solid_only(A), _solid_only(B), _solid_only(c)
 def visor_parts(n):
-    """The shelf in n pieces (n even, left to right), each with its sleeves, keys and slots, as manifolds, and the
-    middle joint's loose coupler. The sleeves point outwards, so every piece stands on a plain end to print."""
-    xs = _v_stations(-V_XEND, V_XEND)
+    """The shelf in n pieces (n even, left to right), each with its sleeves and keys, as manifolds; the middle joint's
+    loose coupler; and the two end plates (right, left), keyed into the end pieces. The sleeves point outwards, so
+    every piece stands on a plain end to print."""
+    xs = _v_stations(-V_XS, V_XS)
     outer = _v_sweep(xs, 0)
-    xi = xs[(xs >= -V_XEND + THK) & (xs <= V_XEND - THK)]
-    inner = _v_sweep(xi, 1)
-    shelf = outer - inner - visor_slots(1) - visor_slots(-1)
-    cuts = np.linspace(-V_XEND, V_XEND, n + 1)
+    xi = _v_stations(-V_XEND, V_XEND)                     # the hollow runs out through both ends (the plates' plugs go in)
+    shelf = outer - _v_sweep(xi, 1)
+    cuts = np.linspace(-V_XS, V_XS, n + 1)
     parts = [_solid_only(shelf ^ _v_box(cuts[k] - (5.0 if k == 0 else 0.0), cuts[k + 1] + (5.0 if k == n - 1 else 0.0)))
              for k in range(n)]
     coupler = None
@@ -1076,11 +1100,14 @@ def visor_parts(n):
             if JOINT_LEN > 0: parts[k - 1], parts[k], coupler = visor_coupler(cuts[k], JOINT_LEN, parts[k - 1], parts[k])
         else:
             parts[k - 1], parts[k] = visor_joint(cuts[k], JOINT_LEN, parts[k - 1], parts[k], 1.0 if k > n//2 else -1.0)
-    return parts, cuts, coupler
+    L = max(JOINT_LEN, 12.0); er = visor_end()
+    endR, parts[-1] = _v_keys(V_XS, -1.0, L, er, parts[-1])
+    endL, parts[0] = _v_keys(-V_XS, 1.0, L, er.mirror([1.0, 0, 0]), parts[0])
+    return parts, cuts, coupler, (_solid_only(endR), _solid_only(endL))
 def visor_preview():
     """The right half (x >= 0) for the 3D view: shelf and fin, solid."""
-    xs = _v_stations(0.0, V_XEND)
-    return _from_manifold(_v_sweep(xs, 0) + visor_fin())
+    xs = _v_stations(0.0, V_XS)
+    return _from_manifold(_v_sweep(xs, 0) + visor_end())
 
 # ======================= printers =======================
 def _find_bambu():
@@ -1362,13 +1389,18 @@ BODY_CAPS = {(0, c) for c in _caps if c < I_LO}
 DOOR_CAPS = {(c, NSF - 1) for c in _caps if c > I_HI}
 def front_post(side):
     def post(T, a, b):
-        ends = [solid_end(front, tapF, True)] if a == 0 else []
-        if b == NSF - 1 and not FRONT_LIP: ends.append(solid_end(front, tapF, False))
+        ends = []
         if ends:
             m = _tris_to_manifold(T)
             for e in ends: m = m + _tris_to_manifold(e)
             T = _from_manifold(m)
         T = apply_fixings(T, [ic for ic in POCKETS.get('front_' + side, []) if a < ic < b], front)
+        if a == 0:        # the back end: cut off level at the sill's edge, closed (like the rear legs)
+            T = close_cut(T, front, a, b, _box(FRONT_WHEEL[0], 3000.0, F_END_Z, F_END_Z + THK))
+            T = _from_manifold(_tris_to_manifold(T) - _box(FRONT_WHEEL[0], 3000.0, -1000.0, F_END_Z))
+        if b == NSF - 1 and not FRONT_LIP:   # no lip: the front end is cut off level at the bumper corner, closed
+            T = close_cut(T, front, a, b, _box(-3000.0, FRONT_WHEEL[0], F_FRONT_END_Z, F_FRONT_END_Z + THK))
+            T = _from_manifold(_tris_to_manifold(T) - _box(-3000.0, FRONT_WHEEL[0], -1000.0, F_FRONT_END_Z))
         trim_a, trim_b = side == 'door' and a == I_LO, side == 'body' and b == I_HI
         lvl = side == 'door' and FRONT_LIP and b > I_RUN
         if trim_a or trim_b:
@@ -1381,11 +1413,13 @@ def keep_front(side):
     """What the door line and the level cut leave of a front piece, for the joint sleeves."""
     Y, Z, LO, HI = Y_SHUT, DOOR_Z, -1000.0, 3000.0
     def keep(m):
-        if side == 'body': m = m ^ _box(Y + G2, HI, LO, Z - G2)
+        if side == 'body': m = (m ^ _box(Y + G2, HI, LO, Z - G2)) - _box(FRONT_WHEEL[0], 3000.0, -1000.0, F_END_Z)
         else:
             m = m - _box(Y - G2, HI, LO, Z + G2)
             if FRONT_LIP:
                 m = m - mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, FRONT_WHEEL[0] - 4000, Zb - 2000])
+            else:
+                m = m - _box(-3000.0, FRONT_WHEEL[0], -1000.0, F_FRONT_END_Z)
         return m
     return keep
 def level_cut(T, keep, sw, a, b):
@@ -1437,10 +1471,11 @@ def fit_report():
 if MESH_OUT:
     out_ = {}
     fF = front
-    pocket_choice('front_body', front, ok_front)(preview_cuts(front, 0, I_HI, 1, BODY_CAPS))
-    pocket_choice('front_door', front, ok_front)(preview_cuts(front, I_LO, NSF - 1, SEGMENTS, DOOR_CAPS))
-    out_['front'] = np.vstack([front_post('body')(fF.build(0, I_HI), 0, I_HI),
-                               front_post('door')(fF.build(I_LO, NSF - 1), I_LO, NSF - 1)]).astype(np.float32)
+    if FRONT:
+        pocket_choice('front_body', front, ok_front)(preview_cuts(front, 0, I_HI, 1, BODY_CAPS))
+        pocket_choice('front_door', front, ok_front)(preview_cuts(front, I_LO, NSF - 1, SEGMENTS, DOOR_CAPS))
+        out_['front'] = np.vstack([front_post('body')(fF.build(0, I_HI), 0, I_HI),
+                                   front_post('door')(fF.build(I_LO, NSF - 1), I_LO, NSF - 1)]).astype(np.float32)
     if REAR:
         fR = rear
         pocket_choice('rear', rear, legs_ok)(preview_cuts(rear, 0, NSR - 1, R_SEGMENTS))
@@ -1450,6 +1485,24 @@ if MESH_OUT:
         out_['lip'] = lip_post(lip.build(0, NSL - 1), 0, NSL - 1).astype(np.float32)
     if VISOR:
         out_['visor'] = visor_preview().astype(np.float32)
+    # where the printed pieces join: a loop round the outside at each joint (right-hand side; the app mirrors it)
+    def _loop(R_):
+        R_ = np.asarray(R_, float); c = R_.mean(0); d = R_ - c
+        R_ = R_ + 0.8*d/np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)   # just proud of the surface
+        return np.stack([R_, np.roll(R_, -1, axis=0)], 1)
+    seams = []
+    if FRONT:
+        for r0, r1, nm, cp in ((0, I_HI, 1, BODY_CAPS), (I_LO, NSF - 1, SEGMENTS, DOOR_CAPS)):
+            seams += [_loop(front.ring(i)) for i in preview_cuts(front, r0, r1, nm, cp)[1:-1]]
+    if REAR:
+        seams += [_loop(rear.ring(i)) for i in preview_cuts(rear, 0, NSR - 1, R_SEGMENTS)[1:-1]]
+    if lip is not None:
+        seams += [_loop(lip.ring(i)) for i in preview_cuts(lip, 0, NSL - 1)[1:-1]]
+    if VISOR:
+        _n = max(2, int(np.ceil(2*V_XEND/(FIT_H - JOINT_LEN - 10)))); _n += _n % 2
+        for x in [x_ for x_ in np.linspace(-V_XS, V_XS, _n + 1) if x_ >= -1e-6]:
+            o = visor_profile(x)[0]; seams.append(_loop(np.c_[np.full(len(o), x), Y_ROOF_EDGE - o[:, 0], o[:, 1]]))
+    if seams: out_['seams'] = np.vstack(seams).astype(np.float32)
     np.savez(MESH_OUT, **out_)
     print('ok'); sys.exit(0)
 
@@ -1494,11 +1547,11 @@ def write_stl(path, T, name):
 def mirror(T): T = T.copy(); T[...,0] *= -1; return T[:, [0,2,1]]
 
 WHEELS = [('FRONT_LEFT', WHEEL_FL), ('FRONT_RIGHT', WHEEL_FR), ('REAR_LEFT', WHEEL_RL), ('REAR_RIGHT', WHEEL_RR)]
-want = [w for w, on in WHEELS if on]
+want = [w for w, on in WHEELS if on and (FRONT if w.startswith('FRONT') else REAR)]
 want_lip = bool(FRONT_LIP and WHEEL_LIP)
 want_visor = bool(VISOR and WHEEL_VISOR)
 if not want and not want_lip and not want_visor: sys.exit('Nothing selected to make')
-want_front = any(w.startswith('FRONT') for w in want)
+want_front = any(w.startswith('FRONT') for w in want) and FRONT
 want_rear = any(w.startswith('REAR') for w in want) and REAR
 mat = ['PETG HF', 'ASA'][int(MATERIAL)]
 print(f'Printer: Bambu Lab {PR_["name"]} - pieces must fit {FIT_RECTS[0][0]:.0f} x {FIT_RECTS[0][1]:.0f} mm '
@@ -1571,29 +1624,29 @@ if want_visor:
     if not _fits:
         sys.exit(f'Roof visor: its cross-section ({np.ptp(_o[:, 0]):.0f} x {np.ptp(_o[:, 1]):.0f} mm) is too big to stand on the '
                  f'{PR_["name"]} plate - make "Front to back" smaller')
-    fin = visor_fin()
     for n in range(max(2, int(np.ceil(2*V_XEND/(FIT_H - JOINT_LEN - 10)))), 16):
         if n % 2: continue
-        parts, vcuts, coupler = visor_parts(n)
+        parts, vcuts, coupler, vends = visor_parts(n)
         ends = ([1.0, 0, 0], [-1.0, 0, 0])                 # standing on a cut end: no supports
         vp = [orient(_from_manifold(m), ends) for m in parts]
         vc = orient(_from_manifold(coupler), ends) if coupler is not None else None
         if all(P is not None for P, _ in vp) and (vc is None or vc[0] is not None): break
     else:
         sys.exit(f'Roof visor: could not split into pieces that fit the {PR_["name"]}')
-    Pf, inf_f = orient(_from_manifold(fin))
-    if Pf is None: sys.exit(f'Roof visor: the end fins do not fit the {PR_["name"]}')
+    ve = [orient(_from_manifold(m), ([1.0, 0, 0], [-1.0, 0, 0])) for m in vends]
+    if any(P is None for P, _ in ve): sys.exit(f'Roof visor: the end plates do not fit the {PR_["name"]}')
+    inf_f = ve[0][1]
     print(f'ROOF VISOR: {len(vp)} pieces across, {2*V_XEND:.0f} mm wide, reaching {VISOR_OUT:.0f} mm out past the roof\'s '
           f'front edge ({VISOR_DEPTH:.0f} mm front to back), joined by keyed sleeves; sits on the roof '
-          f'{V_SP - V_SR:.0f} mm deep (tape), with a fin at each end down onto the A-pillar (tape, two tabs up into the shelf)')
+          f'{V_SP - V_SR:.0f} mm deep (tape), with an end plate and leg at each end down onto the A-pillar (tape; a keyed plug into the shelf)')
     for i, (P, info) in enumerate(vp):
         print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, standing on end, no supports '
-              f'(inside, the sleeve base is a 45-degree step and the closed end a 45-degree peak)')
-    print(f'  fins: {inf_f["w"]:.0f} x {inf_f["d"]:.0f} x {inf_f["h"]:.0f} mm, {sup_text(inf_f)}')
+              f'(inside, the sleeve base is a 45-degree step)')
+    print(f'  end plates: {inf_f["w"]:.0f} x {inf_f["d"]:.0f} x {inf_f["h"]:.0f} mm, {sup_text(inf_f)}')
     if vc is not None:
         print(f'  middle coupler: {vc[1]["w"]:.0f} x {vc[1]["d"]:.0f} x {vc[1]["h"]:.0f} mm, {sup_text(vc[1])}')
     per_wheel['VISOR'] = ([(f'Roof visor piece {i+1} of {len(vp)} (from the left)', P) for i, (P, _) in enumerate(vp)] +
-                          [('Roof visor fin right', Pf), ('Roof visor fin left', mirror_piece(Pf))] +
+                          [('Roof visor end right', ve[0][0]), ('Roof visor end left', ve[1][0])] +
                           ([('Roof visor middle coupler', vc[0])] if vc is not None else []))
 
 # ======================= plate layout =======================

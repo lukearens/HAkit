@@ -53,8 +53,11 @@ GROUPS = [
              help='The same at the back. The scanned truck sits low at the rear; 4WD trucks sit higher. Measure from the '
                   'top of the rear tyre to the metal edge above it and match "Room above, rear".'),
     ]},
-    {'id': 'profile', 'title': 'Profile', 'icon': 'profile', 'note': 'Shared by the front flares, rear flares and bumper lip. '
-     'Drag the handles in the cross-section to shape the face.', 'controls': [
+    {'id': 'profile', 'title': 'Front flares', 'icon': 'profile', 'note': 'The profile is shared by the front flares, rear '
+     'flares and bumper lip. Drag the handles in the cross-section to shape the face. The ends narrow like the rear '
+     "flare's legs and end square and closed.", 'controls': [
+        dict(name='FRONT', label='Front flares', kind='toggle', default=1,
+             help='Make the front flares. The profile below still shapes the rear flares and the lip when this is off.'),
         dict(name='FLARE_OUT', label='Stands out', unit='mm', kind='slider', default=45.0, min=20, max=100, step=1,
              help='How far the flares and lip stand off the body.'),
         dict(name='FACE_ANGLE', label='Face angle', unit='°', kind='slider', default=35.0, min=15, max=70, step=1,
@@ -67,9 +70,6 @@ GROUPS = [
              help='How far the rounded lip hangs past the edge of the body (into the wheel opening, or below the bumper).'),
         dict(name='THK', label='Wall thickness', unit='mm', kind='slider', default=3.0, min=2, max=6, step=0.5,
              help='Plastic thickness of the shell.'),
-        dict(name='TAPER_LEN', label='Taper length', unit='mm', kind='slider', default=70.0, min=0, max=150, step=5,
-             help='How far the back end of each front flare takes to fade down into the body (0 = square end). '
-                  'The rear legs always end square, level with the metal beside the wheel.'),
     ]},
     {'id': 'rear', 'title': 'Rear flares', 'icon': 'rear', 'controls': [
         dict(name='REAR', label='Rear flares', kind='toggle', default=1, help='Make the rear flares too.'),
@@ -138,6 +138,9 @@ GROUPS = [
              help='Where a flare is split into printed pieces, one piece has a sleeve this long that slides inside the '
                   'next, with two bumps that click into dimples so the pieces hold still while the glue sets. '
                   'Hidden inside the flare. 0 = plain butt joints.'),
+        dict(name='SHOW_SEAMS', label='Show seams', kind='toggle', default=0,
+             help='Draw a line in the 3D view wherever two printed pieces join, so you can see where the joints '
+                  'fall. Only changes the view, not the parts.'),
         dict(name='WHEEL_FL', label='Front left', kind='toggle', default=1, help='Make the 3MF for this flare.'),
         dict(name='WHEEL_FR', label='Front right', kind='toggle', default=1, help='Make the 3MF for this flare.'),
         dict(name='WHEEL_RL', label='Rear left', kind='toggle', default=1, help='Make the 3MF for this flare.'),
@@ -259,7 +262,7 @@ def mesh(values):
             return None, err
         z = np.load(path)
         parts, blobs, off = [], [], 0
-        for k in ('front', 'rear', 'lip', 'visor'):
+        for k in ('front', 'rear', 'lip', 'visor', 'seams'):
             if k in z.files:
                 a = np.ascontiguousarray(z[k].reshape(-1), np.float32)
                 parts.append({'name': k, 'offset': off, 'count': int(a.size)})

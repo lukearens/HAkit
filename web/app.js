@@ -160,6 +160,12 @@ function snap(name, v) {
 
 function setValue(name, v, { quiet = false } = {}) {
   state.values[name] = snap(name, v);
+  if (name === 'SHOW_SEAMS') {                 // only the view changes: no rebuild
+    viewer.showSeams(state.values.SHOW_SEAMS);
+    syncSidebar();
+    postJSON('/api/save', { values: state.values }).catch(() => {});
+    return;
+  }
   if (!quiet) {
     syncSidebar();
     drawSection();
@@ -209,6 +215,7 @@ async function refresh() {
   const buf = await r.arrayBuffer();
   if (my !== state.seq) return;
   viewer.setFlares(parseMesh(buf), values);
+  viewer.showSeams(state.values.SHOW_SEAMS);
   setStatus('ok', 'Up to date');
 }
 
@@ -328,6 +335,10 @@ const viewer = (() => {
   let paint = PAINT_DEFAULT, finish = 'satin';
   const flareGroup = new THREE.Group();
   scene.add(flareGroup);
+  const seamGroup = new THREE.Group();          // where the printed pieces join (Print card: Show seams)
+  scene.add(seamGroup);
+  const seamMat = new THREE.LineBasicMaterial({ color: 0xff5a1f });
+  function showSeams(on) { seamGroup.visible = !!on; }
 
   function setBody(buf) {
     const dv = new DataView(buf);
@@ -466,7 +477,14 @@ const viewer = (() => {
 
   function setFlares(parts, values) {
     for (const m of [...flareGroup.children]) { m.geometry.dispose(); flareGroup.remove(m); }
+    for (const m of [...seamGroup.children]) { m.geometry.dispose(); seamGroup.remove(m); }
     for (const [name, arr] of Object.entries(parts)) {
+      if (name === 'seams') {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+        for (const side of [1, -1]) { const l = new THREE.LineSegments(g, seamMat); l.scale.x = side; seamGroup.add(l); }
+        continue;
+      }
       let g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
       g = toCreasedNormals(g, (32 * Math.PI) / 180);
@@ -519,7 +537,7 @@ const viewer = (() => {
     const url = canvas.toDataURL('image/png');
     scene.background = bg; return url;
   }
-  return { setBody, setFlares, setWheels, setPaint, setFinish, go, snapshot, camera, controls, scene };
+  return { showSeams, setBody, setFlares, setWheels, setPaint, setFinish, go, snapshot, camera, controls, scene };
 })();
 
 // ------------------------------------------------------------------ cross-section editor
@@ -670,7 +688,7 @@ $('#btn-close-drawer').onclick = () => { drawer.classList.remove('open'); drawer
 function updateSummary() {
   const v = state.values;
   if (!v || !$('#make-summary')) return;
-  const items = [['WHEEL_FL', 'Front left', 1], ['WHEEL_FR', 'Front right', 1], ['WHEEL_RL', 'Rear left', v.REAR], ['WHEEL_RR', 'Rear right', v.REAR], ['WHEEL_LIP', 'Bumper lip', v.FRONT_LIP], ['WHEEL_VISOR', 'Roof visor', v.VISOR]];
+  const items = [['WHEEL_FL', 'Front left', v.FRONT], ['WHEEL_FR', 'Front right', v.FRONT], ['WHEEL_RL', 'Rear left', v.REAR], ['WHEEL_RR', 'Rear right', v.REAR], ['WHEEL_LIP', 'Bumper lip', v.FRONT_LIP], ['WHEEL_VISOR', 'Roof visor', v.VISOR]];
   const printer = (ctlDefs.PRINTER?.options || []).find((o) => o.value === v.PRINTER)?.label || '';
   const mat = (ctlDefs.MATERIAL?.options || []).find((o) => o.value === v.MATERIAL)?.label || '';
   $('#make-summary').innerHTML = items.map(([k, label, ok]) => `<span class="chip ${v[k] && ok ? '' : 'off'}">${label}</span>`).join('') +

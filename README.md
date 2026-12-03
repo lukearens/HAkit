@@ -11,7 +11,8 @@ turned to their best printing side and laid out on plates.
 - **One profile for everything.** Front flares, rear flares and the bumper lip all share one cross-section. Drag
   its handles to change the face angle, the curve and how far it stands out.
 - **Fitted to the truck.** Everything is measured from a 3D scan of an HA4:
-  - The front flares follow the wheel arch and round forward into the bumper lip.
+  - The front flares follow the wheel arch and round forward into the bumper lip. Their ends narrow like the rear
+    flares' legs and finish square and closed. Each kind of part can be turned on or off.
   - The rear flares follow the metal edge of the opening and stay under a bed side folded out flat.
   - The bumper lip hangs under the bumper, round the front corners.
 - **Under-lip that flows into the flares.** The bumper lip mounts underneath the bumper on a tab, with its top
@@ -21,8 +22,9 @@ turned to their best printing side and laid out on plates.
   front flares end at the bottom of the arch instead.
 
   ![The under-lip rounding up into the front flare](docs/seam.png)
-- **Roof visor.** A thin, hollow shelf along the roof's front edge, out over the top of the windscreen, with
-  rounded front corners, shallow flutes across the back of its top and a leg at each end down onto the A-pillar.
+- **Roof visor.** A thin, hollow shelf along the roof's front edge, out over the top of the windscreen, with a
+  straight, level front edge that thins to a fine lip, rounded corners, and an end plate at each end that curves
+  on from the top of the shelf down into a leg onto the A-pillar.
   Set how far it reaches forward, its depth, slope, front kick, thickness and corner radius. It prints in pieces
   standing on end, with no supports, joined by keyed sleeves, and mounts with tape on the roof and A-pillars.
 - **Wheels and tyres.** Enter tyre width, aspect ratio, wheel diameter, wheel width, offset (ET) and spacer

@@ -32,41 +32,6 @@ except ImportError:
 # kind: slider (min, max, step), choice (options), toggle
 # ---------------------------------------------------------------------------------------------------------
 GROUPS = [
-    {'id': 'profile', 'title': 'Profile', 'icon': 'profile', 'note': 'Shared by the front flares, rear flares and bumper lip. '
-     'Drag the handles in the cross-section to shape the face.', 'controls': [
-        dict(name='FLARE_OUT', label='Stands out', unit='mm', kind='slider', default=45.0, min=20, max=100, step=1,
-             help='How far the flares and lip stand off the body.'),
-        dict(name='FACE_ANGLE', label='Face angle', unit='°', kind='slider', default=35.0, min=15, max=70, step=1,
-             help='Slope of the outer face, measured out from the body side.'),
-        dict(name='FACE_C1', label='Curve near body', unit='mm', kind='slider', default=0.0, min=-20, max=30, step=0.5,
-             help='How the face bows near the body: + fuller, - dished.'),
-        dict(name='FACE_C2', label='Curve near lip', unit='mm', kind='slider', default=0.0, min=-20, max=30, step=0.5,
-             help='How the face bows near the lip: + fuller, - dished.'),
-        dict(name='REACH_IN', label='Lip overhang', unit='mm', kind='slider', default=10.0, min=5, max=30, step=1,
-             help='How far the rounded lip hangs past the edge of the body (into the wheel opening, or below the bumper).'),
-        dict(name='THK', label='Wall thickness', unit='mm', kind='slider', default=3.0, min=2, max=6, step=0.5,
-             help='Plastic thickness of the shell.'),
-    ]},
-    {'id': 'ends', 'title': 'Ends', 'icon': 'ends', 'controls': [
-        dict(name='TAPER_LEN', label='Taper length', unit='mm', kind='slider', default=70.0, min=0, max=150, step=5,
-             help='How far the back end of each front flare takes to fade down into the body (0 = square end). '
-                  'The rear legs always end square, level with the metal beside the wheel.'),
-    ]},
-    {'id': 'lip', 'title': 'Bumper lip', 'icon': 'lip', 'note': 'An under-lip below the front bumper with the same profile. '
-     'It runs level under the door to the wheel arch, where it rounds up into the front flare.', 'controls': [
-        dict(name='FRONT_LIP', label='Bumper lip', kind='toggle', default=1,
-             help='Add the under-lip. Off: the front flares end at the bottom of the arch instead.'),
-        dict(name='SEAM_GAP', label='Gap under the door', unit='mm', kind='slider', default=3.0, min=1.5, max=8, step=0.5,
-             help='The top of the lip stays this far below the bottom of the door, so the door never touches it. '
-                  'The front flare is split level with the bottom of the door, with the same gap.'),
-        dict(name='LIP_TAB', label='Mounting tab', unit='mm', kind='slider', default=30.0, min=20, max=45, step=1,
-             help='How far the tab on top of the lip reaches in under the bumper. Clips go up through it into the bumper.'),
-        dict(name='SILL_TAB', label='Tab under the door', unit='mm', kind='slider', default=40.0, min=20, max=80, step=1,
-             help='Under the door the lip has its own level tab, reaching in under the cab. Clips go up through it '
-                  'into the underside of the cab sill. It sits below the door, so the door still swings clear.'),
-        dict(name='F_CORNER', label='Lip corner radius', unit='mm', kind='slider', default=60.0, min=40, max=120, step=1,
-             help='Roundness where the front of the wheel arch turns forward into the lip.'),
-    ]},
     {'id': 'wheels', 'title': 'Wheels & tyres', 'icon': 'wheel', 'note': 'Stock is 145R12 on 12 x 3.5 ET40. '
      'Shown on the truck and checked against the flares; the rear flare keeps clear of the tyre.', 'controls': [
         dict(name='TYRE_W', label='Tyre width', unit='mm', kind='slider', default=145.0, min=125, max=235, step=5,
@@ -82,6 +47,24 @@ GROUPS = [
         dict(name='SPACER', label='Wheel spacers', unit='mm', kind='slider', default=0.0, min=0, max=50, step=1,
              help='Spacer thickness per wheel - pushes the wheel out by this much.'),
     ]},
+    {'id': 'profile', 'title': 'Profile', 'icon': 'profile', 'note': 'Shared by the front flares, rear flares and bumper lip. '
+     'Drag the handles in the cross-section to shape the face.', 'controls': [
+        dict(name='FLARE_OUT', label='Stands out', unit='mm', kind='slider', default=45.0, min=20, max=100, step=1,
+             help='How far the flares and lip stand off the body.'),
+        dict(name='FACE_ANGLE', label='Face angle', unit='°', kind='slider', default=35.0, min=15, max=70, step=1,
+             help='Slope of the outer face, measured out from the body side.'),
+        dict(name='FACE_C1', label='Curve near body', unit='mm', kind='slider', default=0.0, min=-20, max=30, step=0.5,
+             help='How the face bows near the body: + fuller, - dished.'),
+        dict(name='FACE_C2', label='Curve near lip', unit='mm', kind='slider', default=0.0, min=-20, max=30, step=0.5,
+             help='How the face bows near the lip: + fuller, - dished.'),
+        dict(name='REACH_IN', label='Lip overhang', unit='mm', kind='slider', default=10.0, min=5, max=30, step=1,
+             help='How far the rounded lip hangs past the edge of the body (into the wheel opening, or below the bumper).'),
+        dict(name='THK', label='Wall thickness', unit='mm', kind='slider', default=3.0, min=2, max=6, step=0.5,
+             help='Plastic thickness of the shell.'),
+        dict(name='TAPER_LEN', label='Taper length', unit='mm', kind='slider', default=70.0, min=0, max=150, step=5,
+             help='How far the back end of each front flare takes to fade down into the body (0 = square end). '
+                  'The rear legs always end square, level with the metal beside the wheel.'),
+    ]},
     {'id': 'rear', 'title': 'Rear flares', 'icon': 'rear', 'controls': [
         dict(name='REAR', label='Rear flares', kind='toggle', default=1, help='Make the rear flares too.'),
         dict(name='R_FOLD_CLEAR', label='Gap under folded-flat side', unit='mm', kind='slider', default=8.0, min=3, max=25, step=1,
@@ -90,6 +73,21 @@ GROUPS = [
              help='Lean of the legs from vertical. 25 follows the metal strips beside the wheel.'),
         dict(name='R_CORNER', label='Corner radius', unit='mm', kind='slider', default=60.0, min=20, max=100, step=1,
              help='Roundness where the top meets the legs.'),
+    ]},
+    {'id': 'lip', 'title': 'Bumper lip', 'icon': 'lip', 'note': 'An under-lip below the front bumper with the same profile. '
+     'It runs level under the door to the wheel arch, where it rounds up into the front flare.', 'controls': [
+        dict(name='FRONT_LIP', label='Bumper lip', kind='toggle', default=1,
+             help='Add the under-lip. Off: the front flares end at the bottom of the arch instead.'),
+        dict(name='SEAM_GAP', label='Gap under the door', unit='mm', kind='slider', default=3.0, min=1.5, max=8, step=0.5,
+             help='The top of the lip stays this far below the bottom of the door, so the door never touches it. '
+                  'The front flare is split level with the bottom of the door, with the same gap.'),
+        dict(name='LIP_TAB', label='Mounting tab', unit='mm', kind='slider', default=30.0, min=20, max=45, step=1,
+             help='How far the tab on top of the lip reaches in under the bumper. Clips go up through it into the bumper.'),
+        dict(name='SILL_TAB', label='Tab under the door', unit='mm', kind='slider', default=40.0, min=20, max=80, step=1,
+             help='Under the door the lip has its own level tab, reaching in under the cab. Clips go up through it '
+                  'into the underside of the cab sill. It sits below the door, so the door still swings clear.'),
+        dict(name='F_CORNER', label='Lip corner radius', unit='mm', kind='slider', default=60.0, min=40, max=120, step=1,
+             help='Roundness where the front of the wheel arch turns forward into the lip.'),
     ]},
     {'id': 'mount', 'title': 'Mounting', 'icon': 'mount', 'controls': [
         dict(name='HOLES_PER_SEG', label='Clips per piece', unit='', kind='slider', default=2, min=0, max=4, step=1,

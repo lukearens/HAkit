@@ -396,6 +396,14 @@ if FRONT_LIP:
 front = Sweep(CF, nF, xsF, None, taper_ends=(True, not FRONT_LIP))
 tapF = front.taper()
 front.profs = [fp(t) for t in tapF]
+SOLID_END = 20.0      # the last this-many mm of each tapered end are solid (closed), not an open shell
+def solid_end(sw, tap, at_start):
+    """A solid plug filling the flare's outside shape over the last SOLID_END mm of an end."""
+    d = sw.arc if at_start else sw.arc[-1] - sw.arc
+    idx = np.where(d <= SOLID_END + 1e-6)[0]
+    i0, i1 = int(idx.min()), int(idx.max())
+    plug = Sweep(sw.P[i0:i1 + 1], sw.n[i0:i1 + 1], sw.xb[i0:i1 + 1], [filled_outline(t) for t in tap[i0:i1 + 1]])
+    return plug.build(0, i1 - i0)
 
 HS, HP = 20.0, 8.0
 TOP, BOT = [], []
@@ -939,6 +947,12 @@ BODY_CAPS = {(0, c) for c in _caps if c < I_LO}
 DOOR_CAPS = {(c, NSF - 1) for c in _caps if c > I_HI}
 def front_post(side):
     def post(T, a, b):
+        ends = [solid_end(front, tapF, True)] if a == 0 else []
+        if b == NSF - 1 and not FRONT_LIP: ends.append(solid_end(front, tapF, False))
+        if ends:
+            m = _tris_to_manifold(T)
+            for e in ends: m = m + _tris_to_manifold(e)
+            T = _from_manifold(m)
         T = apply_fixings(T, [ic for ic in POCKETS.get('front_' + side, []) if a < ic < b], front)
         if (side == 'body' and b == I_HI) or (side == 'door' and a == I_LO):
             T = door_trim(T, side)

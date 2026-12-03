@@ -1,0 +1,10 @@
+# made by the app
+3mf/
+source/settings.json
+*.npz
+__pycache__/
+*.pyc
+# personal reference photos and old previews
+examples/
+docs/old/
+.claude/

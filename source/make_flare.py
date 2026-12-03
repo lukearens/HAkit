@@ -1,0 +1,1328 @@
+"""Fender flare generator for Honda Acty HA3/HA4 (front and rear), fitted to actyHA3.stl.
+Output STLs are in millimetres. Truck coords: x = lateral (+ = right side), y = length (- = front), z = up.
+
+usage: make_flare.py [OUTPUT_FOLDER] [--set NAME=VALUE ...] [--profile-only]
+"""
+import numpy as np, struct, os, sys, json, glob
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import face_shape
+_args = sys.argv[1:]
+PROFILE_ONLY = '--profile-only' in _args
+_sets = [_args[i+1] for i, a in enumerate(_args) if a == '--set']
+MESH_OUT = _args[_args.index('--mesh') + 1] if '--mesh' in _args else None   # 3/4 view: write the shapes, nothing else
+_pos = [a for i, a in enumerate(_args) if not a.startswith('--') and (i == 0 or _args[i-1] not in ('--set', '--mesh'))]
+OUT = os.path.abspath(_pos[0]) if _pos else os.path.dirname(HERE)
+
+# ======================= settings (mm unless noted) =======================
+# --- shared ---
+FLARE_OUT     = 45.0   # how far both front and rear flares stand out from the body side
+THK           = 3.0    # wall thickness
+HOLE_D        = 6.5    # fixing hole size (6.5 = M6 / 1/4in, 5.0 = M5 / 3/16in rivet)
+TAPER_LEN     = 70.0   # length (mm, along the arch) over which each end fades down into the body (0 = square ends)
+TAPER_SMOOTH  = 50.0   # how gently the ends fade: 0 = straight ramp, 50 = smooth, 100 = extra gentle
+# --- front flares ---
+# outer profile (front and rear use exactly the same shape)
+FACE_ANGLE    = 35.0   # slope of the outer face, degrees out from the body side
+FACE_C1       = 0.0    # curve handle near the body: mm out (+, fuller) or in (-, dished) from a straight face
+FACE_C2       = 0.0    # curve handle near the lip
+FACE_U1       = 0.333  # where the handles sit along the face (0 = body, 1 = lip); set by dragging in the window
+FACE_U2       = 0.667
+REACH_IN      = 10.0   # how far the lip hangs into the wheel opening (min 5)
+MOUNT         = 1      # 1 = hidden (OE style): push-in trim clips through the mounting foot + tape; 0 = bolt-on (pocket style)
+HOLES_PER_SEG = 2      # clips / bolts per printed piece
+# --- front flares ---
+END_ABOVE_EDGE = 0.0   # where the flare ends: mm above the bottom edge of the body panel at each end of the arch
+SEGMENTS      = 1      # minimum printed pieces per front flare (more are added automatically to fit the printer)
+# --- rear flares ---
+REAR          = 1      # 1 = also make rear flares
+R_LEG_ANGLE   = 24.0   # lean of the front/back legs from vertical (24 = follows the panel edges beside the rear wheel)
+R_CORNER      = 60.0   # corner radius between top and legs
+R_FOLD_CLEAR  = 8.0    # clearance under a bed side folded out flat
+R_SEGMENTS    = 1      # minimum printed pieces per rear flare
+# --- front bumper lip ---
+FRONT_LIP     = 1      # 1 = lower lip on the front bumper (same profile), and the front flares run forward along the
+                       #     bottom of the door to meet it
+SEAM_GAP      = 3.0    # the lip and the flare meet at the door's front shut line with this gap (OEM-style split)
+SEAM_OUT      = 18.0   # how far both parts stand out right at the seam: they ease down to it so the door can swing open
+SEAM_BLEND    = 90.0   # length (mm) each part takes to ease from the full profile down to the seam profile
+F_CORNER      = 60.0   # corner radius where the front flare turns forward along the bottom of the door
+# --- wheels and tyres (stock HA3/HA4: 145R12 = 145/80R12 on 12 x 3.5 ET40, 4 x 100) ---
+TYRE_W        = 145.0  # tyre section width, mm (the 145 in 145/80R12)
+TYRE_AR       = 80.0   # aspect ratio, % (the 80 in 145/80R12)
+RIM_D         = 12.0   # wheel diameter, inches
+RIM_W         = 3.5    # wheel width, inches
+RIM_ET        = 40.0   # wheel offset ET, mm (+ = mounting face towards the outside of the wheel)
+SPACER        = 0.0    # wheel spacer thickness, mm (pushes the wheel out by this much)
+# --- printing ---
+PRINTER       = 0      # 0 = Bambu Lab P2S, 1 = H2C, 2 = H3C
+MATERIAL      = 0      # 0 = PETG HF (change filament in Bambu Studio if you want another)
+WHEEL_FL, WHEEL_FR, WHEEL_RL, WHEEL_RR = 1, 1, 1, 1   # which wheels to make 3MFs for
+WHEEL_LIP     = 1      # make the 3MF for the bumper lip (both halves)
+# older names still accepted from saved settings
+FLANGE_W, LIP_DROP, ANG0, ANG1, R_FLARE_OUT, R_LEG_BOTTOM, R_GAP, R_LEG_KICK = 30.0, 14.0, 8.0, 176.0, 45.0, 300.0, 40.0, 0.0
+FACE_CURVE, R_LIP_DROP, R_LEG_LIP, TAB_DEPTH = 0.0, 8.0, 25.0, 22.0
+LIP_DOOR_GAP = 35.0
+
+for _kv in _sets:   # overrides from the UI / command line, e.g. --set FLARE_OUT=60
+    _k, _v = _kv.split('=', 1)
+    if _k not in globals() or not _k.isupper(): sys.exit(f'Unknown setting "{_k}"')
+    globals()[_k] = type(globals()[_k])(float(_v)) if isinstance(globals()[_k], int) else float(_v)
+R_FLARE_OUT = FLARE_OUT        # front and rear always stand out the same
+# keep settings that depend on each other in range (the window does this too)
+REACH_IN = max(REACH_IN, 5.0)
+FACE_ANGLE = float(np.clip(FACE_ANGLE, 15, 70))
+
+# ======================= measured from the scan (mm) =======================
+FRONT_WHEEL = np.array([-804.98, 256.95])
+REAR_WHEEL, REAR_R = np.array([1100.0, 258.0]), 249.0
+SILL_X      = 692.7     # outer face of the bed rail under the drop side
+FLAT_SIDE_Z = 568.0     # underside of a bed side folded out flat (hinge axis ~x700 z570)
+HINGE_Z_BOT = 563.6     # bottom of the bed-side hinge knuckles
+HINGE_Y     = [(675, 740), (1417, 1487)]
+NOTCH_Z     = 543.0     # bed rail cut-out over the rear wheel (tyre bump room)
+DOOR_FRONT_Y = -1432.0  # the door's front seam (the door is hinged here)
+DOOR_BOTTOM_EDGE_Z = 269.0   # bottom edge of the body along the door and the bumper
+DOOR_SIDE_X = 685.0     # body side along the bottom of the door, where the mounting foot sits
+h = THK / 2
+
+# ======================= wheels and tyres =======================
+# The scan has stock 145R12 tyres on 12 x 3.5 ET40 wheels; their outer sidewall is at x = 685 (both axles).
+# Moving the wheel's centreline: offset (lower ET = further out) and spacers; the tyre's width also grows
+# ~0.4 in per inch of extra rim width (tyre makers' rule of thumb).
+STOCK = dict(w=145.0, ar=80.0, d=12.0, rw=3.5, et=40.0)
+_meas0 = max(round(STOCK['w']*0.7/25.4*2)/2, 3.0)
+_sw0 = STOCK['w'] + 10.16*(STOCK['rw'] - _meas0)
+HUB_X = 685.0 - _sw0/2 + STOCK['et']                    # wheel mounting face (hub) x, from the stock wheel
+R0 = STOCK['d']*25.4/2 + STOCK['w']*STOCK['ar']/100     # stock tyre radius
+def fitment():
+    meas = max(round(TYRE_W*0.7/25.4*2)/2, 3.0)
+    sw = TYRE_W + 10.16*(RIM_W - meas)
+    xc = HUB_X - RIM_ET + SPACER                         # centreline of the wheel
+    R = RIM_D*25.4/2 + TYRE_W*TYRE_AR/100
+    return dict(section=sw, centre_x=xc, outer_x=xc + sw/2, inner_x=xc - sw/2, radius=R, dia=2*R,
+                rim_outer_x=xc + RIM_W*25.4/2 + 9.0, rim_r=RIM_D*25.4/2 + 12.0, dr=R - R0,
+                speedo=100*(R/R0 - 1), stock_outer_x=685.0, hub_x=HUB_X, face_x=HUB_X + SPACER, rim_w=RIM_W*25.4)
+FIT = fitment()
+
+# ======================= small geometry helpers =======================
+def smoothstep(t): t = np.clip(t, 0, 1); return t*t*(3 - 2*t)
+def smootherstep(t): t = np.clip(t, 0, 1); return t*t*t*(t*(6*t - 15) + 10)
+def taper_curve(t):
+    """How the ends fade in (0 at the tip, 1 at full size), set by TAPER_SMOOTH."""
+    t = np.clip(t, 0, 1); a = float(np.clip(TAPER_SMOOTH, 0, 100)) / 50.0
+    if a <= 1: return (1 - a)*t + a*smoothstep(t)                  # straight ramp -> smooth
+    a -= 1; return (1 - a)*smoothstep(t) + a*smootherstep(smoothstep(t))   # smooth -> extra gentle
+def polyarea(p): return 0.5*np.sum(p[:,0]*np.roll(p[:,1],-1) - np.roll(p[:,0],-1)*p[:,1])
+def offset_loop(ctr):
+    d = np.gradient(ctr, axis=0); d /= np.linalg.norm(d, axis=1, keepdims=True)
+    nn = np.c_[-d[:,1], d[:,0]]
+    return np.vstack([ctr + h*nn, (ctr - h*nn)[::-1]])
+def earclip(p):
+    idx = list(range(len(p))); tris = []
+    def cross(o,a,b): return (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0])
+    while len(idx) > 3:
+        for k in range(len(idx)):
+            i0,i1,i2 = idx[k-1], idx[k], idx[(k+1)%len(idx)]
+            if cross(p[i0],p[i1],p[i2]) <= 1e-9: continue
+            if any(cross(p[i0],p[i1],p[j])>1e-9 and cross(p[i1],p[i2],p[j])>1e-9 and cross(p[i2],p[i0],p[j])>1e-9
+                   for j in idx if j not in (i0,i1,i2)): continue
+            tris.append((i0,i1,i2)); idx.pop(k); break
+        else:   # only slivers left: clip the most convex corner
+            k = max(range(len(idx)), key=lambda k: cross(p[idx[k-1]], p[idx[k]], p[idx[(k+1)%len(idx)]]))
+            tris.append((idx[k-1], idx[k], idx[(k+1)%len(idx)])); idx.pop(k)
+    tris.append(tuple(idx)); return tris
+def oriented(t, want):
+    nrm = np.cross(t[1]-t[0], t[2]-t[0])
+    return t if (nrm*want).sum() >= 0 else (t[0], t[2], t[1])
+
+def plate_with_hole(O, et, ew, es, t0, t1, w0, w1, sa, sb, hw, r, nseg=40):
+    """Rectangular plate (t0..t1 along et, w0..w1 along ew, sa..sb along es) with a round hole
+    of radius r at (t=0, w=hw) running along es. Returns outward-oriented triangles."""
+    P3 = lambda t, w, s: O + t*et + w*ew + s*es
+    corners = [(t1, w1), (t0, w1), (t0, w0), (t1, w0)]
+    angs = sorted(set(list(np.linspace(0, 2*np.pi, nseg, endpoint=False)) +
+                      [np.arctan2(w - hw, t) % (2*np.pi) for t, w in corners]))
+    B, Cc = [], []
+    for a in angs:
+        dt, dw = np.cos(a), np.sin(a)
+        k = min([(t1/dt) if dt > 1e-12 else np.inf, (t0/dt) if dt < -1e-12 else np.inf,
+                 ((w1-hw)/dw) if dw > 1e-12 else np.inf, ((w0-hw)/dw) if dw < -1e-12 else np.inf])
+        B.append((k*dt, hw + k*dw)); Cc.append((r*dt, hw + r*dw))
+    out = []; N = len(angs)
+    for k in range(N):
+        k2 = (k+1) % N
+        for s, sgn in ((sa, -1), (sb, 1)):
+            b1, b2 = P3(*B[k], s), P3(*B[k2], s); c1, c2 = P3(*Cc[k], s), P3(*Cc[k2], s)
+            out += [oriented((b1, b2, c2), sgn*es), oriented((b1, c2, c1), sgn*es)]
+        ba, bb = P3(*B[k], sa), P3(*B[k2], sa); bc, bd = P3(*B[k2], sb), P3(*B[k], sb)
+        mid = (ba + bc)/2 - P3(0, hw, (sa+sb)/2)
+        out += [oriented((ba, bb, bc), mid), oriented((ba, bc, bd), mid)]
+        ca, cb = P3(*Cc[k], sa), P3(*Cc[k2], sa); cc_, cd = P3(*Cc[k2], sb), P3(*Cc[k], sb)
+        inward = P3(0, hw, (sa+sb)/2) - (ca + cc_)/2
+        out += [oriented((ca, cb, cc_), inward), oriented((ca, cc_, cd), inward)]
+    return out
+
+class Sweep:
+    """A profile (s, w) swept along stations in the body side: point = (xbase + w, P + s*n)."""
+    taper_ends = (True, True)
+    def __init__(self, P, n, xbase, profs, taper_ends=(True, True)):
+        self.P, self.n, self.xb, self.profs = P, n, xbase, profs
+        self.taper_ends = taper_ends
+        self.arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    def ring(self, i):
+        p = self.profs[i]; yz = self.P[i] + p[:,0:1]*self.n[i]
+        return np.c_[self.xb[i] + p[:,1], yz]
+    def frame(self, i):
+        """(base point at s = w = 0, unit vector along s onto the body, unit vector along w out from the body)"""
+        return np.r_[self.xb[i], self.P[i]], np.r_[0.0, self.n[i]], np.array([1.0, 0.0, 0.0])
+    def tangent(self, i):
+        d = self.frame(min(i + 1, len(self.P) - 1))[0] - self.frame(max(i - 1, 0))[0]
+        return d / np.linalg.norm(d)
+    def with_profs(self, profs):
+        return Sweep(self.P, self.n, self.xb, profs, self.taper_ends)
+    def build(self, i0, i1, holes=(), extras=()):
+        rings = [self.ring(i) for i in range(i0, i1+1)]
+        M = len(self.profs[0]); holes = [hh for hh in holes if hh[0] > i0 and hh[1] < i1]
+        skip = set()
+        for ia, ib, _ in holes:
+            for R_ in (TOP, BOT):
+                for i in range(ia, ib):
+                    for a_, b_ in zip(R_[:-1], R_[1:]): skip.add((i, min(a_, b_)))
+        Rg = np.array(rings)                                  # (stations, M, 3)
+        j = np.arange(M); k = (j + 1) % M
+        keep = np.ones((len(rings)-1, M), bool)
+        for (i, jj) in skip:
+            if i0 <= i < i1 and jj + 1 < M: keep[i - i0, jj] = False
+        A_, B_, C_, D_ = Rg[:-1][:, j], Rg[1:][:, j], Rg[1:][:, k], Rg[:-1][:, k]
+        t1 = np.stack([A_, B_, C_], 2)[keep]; t2 = np.stack([A_, C_, D_], 2)[keep]
+        tris = list(t1) + list(t2)
+        for (p,q,r_) in earclip(self.profs[i0]): tris.append((rings[0][p], rings[0][q], rings[0][r_]))
+        for (p,q,r_) in earclip(self.profs[i1]): tris.append((rings[-1][p], rings[-1][r_], rings[-1][q]))
+        T = np.array(tris)
+        if np.einsum('ij,ij->i', T[:,0], np.cross(T[:,1], T[:,2])).sum() < 0: T = T[:, [0,2,1]]
+        parts = [T] + [np.array(hole_patch(self, hh, rings, i0)) for hh in holes]
+        parts += [np.array(e) for (ei, e) in extras if i0 <= ei <= i1]
+        return np.vstack(parts)
+    seam_end = None       # (floor, length): the last end eases down to profile size `floor` (0..1) at the seam
+    def taper(self):
+        a0, a1 = self.taper_ends
+        d = np.minimum(self.arc if a0 else np.full_like(self.arc, np.inf), (self.arc[-1] - self.arc) if a1 else np.inf)
+        t = np.ones_like(d) if TAPER_LEN <= 0 else taper_curve(d / TAPER_LEN)
+        if self.seam_end:
+            f0, L = self.seam_end
+            t = np.minimum(t, f0 + (1 - f0)*taper_curve((self.arc[-1] - self.arc) / max(L, 1.0)))
+        return t
+
+class Sweep3(Sweep):
+    """A profile swept along a 3D path with its own frame at every station (the bumper lip wraps round a corner)."""
+    def __init__(self, P3, S3, W3, profs, taper_ends=(True, True)):
+        self.P, self.S3, self.W3, self.profs = P3, S3, W3, profs
+        self.taper_ends = taper_ends
+        self.arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P3, axis=0), axis=1))]
+    wstretch = None     # per station: mm added at the outer lip (scaled to 0 at the body) so two parts line up
+    def ring(self, i):
+        p = self.profs[i]
+        w = p[:, 1:2]
+        if self.wstretch is not None and self.wstretch[i]:
+            w = w + self.wstretch[i]*np.clip(w / max(p[:, 1].max(), 1e-6), 0, 1)
+        return self.P[i] + p[:, 0:1]*self.S3[i] + w*self.W3[i]
+    def frame(self, i):
+        return self.P[i], self.S3[i], self.W3[i]
+    def with_profs(self, profs):
+        sw = Sweep3(self.P, self.S3, self.W3, profs, self.taper_ends); sw.wstretch = self.wstretch
+        return sw
+
+# ======================= FRONT FLARE =======================
+A = np.load(os.path.join(HERE, 'arch.npy'))   # ang, r, y, z, x@5, x@30, x@60 (metres)
+ang = A[:,0]; r = A[:,1]
+xb = np.where(np.isnan(A[:,5]), A[:,4], A[:,5])
+# Where the flare ends is measured from the body, not the ground (suspension moves): the bottom edge of
+# the body panel is ~305 mm up behind the arch (sill/step) and ~269 mm in front of it (bumper corner).
+EDGE_Z_REAR, EDGE_Z_FRONT = 304.7, 268.9
+def _arch_z(t): return FRONT_WHEEL[1] + 1000*np.interp(t, ang, r)*np.sin(np.radians(t))
+_tt = np.arange(0.0, 177.01, 0.25)
+_zz = _arch_z(_tt)
+ANG0 = float(_tt[np.argmax(_zz >= EDGE_Z_REAR + END_ABOVE_EDGE)])
+_fr = np.where((_tt > 90) & (_zz >= EDGE_Z_FRONT + END_ABOVE_EDGE))[0]
+ANG1 = float(_tt[_fr[-1]]) if len(_fr) else 177.0
+FRONT_END_Z = EDGE_Z_REAR + END_ABOVE_EDGE      # height of the back end of the front flare on the body
+keep = (ang >= ANG0-6) & (ang <= ANG1+6)
+ang, r, xb = ang[keep], r[keep], xb[keep]
+def smooth(v, k=7):
+    p = np.pad(v, k//2, mode='edge'); return np.convolve(p, np.ones(k)/k, 'valid')
+th = np.arange(ANG0, ANG1+0.01, 0.5)
+rs = np.interp(th, ang, smooth(r)); xsF = np.interp(th, ang, smooth(xb, 5))*1000
+CF = FRONT_WHEEL + 1000*np.c_[rs*np.cos(np.radians(th)), rs*np.sin(np.radians(th))]
+tg = np.gradient(CF, axis=0); tg /= np.linalg.norm(tg, axis=1, keepdims=True)
+nF = np.c_[tg[:,1], -tg[:,0]]
+nF *= np.sign((nF*(CF - FRONT_WHEEL)).sum(1))[:,None]
+
+EDGE_T = face_shape.EDGE_T
+FOOT_MIN = 14.0     # narrowest mounting foot (tape strip) under the face, on the body side
+CLIP_HEAD = 6.0    # room needed above the foot for a push-in clip head
+NFACE = 30
+def front_profile(f=1.0, sb=None):
+    """Cross-section. s = mm from arch edge (+ = onto body), w = mm out from the body.
+    Outer face: a curved slope (cubic, two handles) from the body out to a rounded lip edge, then a return
+    wall that runs all the way back to the body line. Printed body-side down; the hidden space inside has
+    45-degree sides so nothing needs support. f < 1 shrinks it for the tapered ends (same point count)."""
+    # Tapered ends: the flare sinks down towards the body while keeping its full footprint and lip line,
+    # so the face just gets flatter (no pinched neck). FO_MIN is the lowest the hollow lip can go.
+    rr_ = face_shape.lip_radius(THK)
+    FO_MIN = 2*rr_ + 1.5
+    FO = min(FLARE_OUT, FO_MIN + f*(FLARE_OUT - FO_MIN))
+    RI = REACH_IN
+    # sb = how far onto the body the face reaches (default: as set by the face angle). A smaller sb gives a
+    # steeper face - used along the rear top run, which has little room under a folded-flat bed side.
+    ang = FACE_ANGLE
+    main = f >= 1 and sb is None          # the standard full-size profile (the one the window shows)
+    if not main:
+        sB_t = sb if sb is not None else -RI + (FLARE_OUT - face_shape.EDGE_T) / np.tan(np.radians(FACE_ANGLE))
+        ang = float(np.degrees(np.arctan2(FO - face_shape.EDGE_T, sB_t + RI)))
+    F_ = face_shape.outer(FO, RI, ang, THK, FACE_U1, FACE_C1*f, FACE_U2, FACE_C2*f, n=NFACE, dense=True)
+    s_B, face, arc, nrm = F_['B'][0], F_['face'].copy(), F_['arc'], F_['nrm']
+    face[1:-1] += 0.01*np.outer((-1.0)**np.arange(1, NFACE-1), nrm)   # avoid exactly straight runs (end caps)
+    if main: front_profile.shape = F_
+    out = [(s_B, 0.0)] + [tuple(p) for p in face] + [tuple(p) for p in arc] + [(-RI, 0.0)]
+    front_profile.nout = len(out); front_profile.last_out = np.array(out)
+    if main: front_profile.outer = np.array(out); front_profile.sR = -RI + THK
+    dense = F_['dense']
+    # inner surface: everything at least THK below the outer surface (exact offset, no normals needed)
+    def w_in(sv):
+        sv = np.atleast_1d(np.asarray(sv, float))
+        dsx = sv[:, None] - dense[None, :, 0]
+        ok = np.abs(dsx) < THK
+        cand = np.where(ok, dense[None, :, 1] - np.sqrt(np.clip(THK**2 - dsx**2, 0, None)), np.inf)
+        res = cand.min(1); res[np.isinf(res)] = -1.0
+        return res
+    # An open shell: an even skin from the body out to the lip, the lip curls down a little, and the underside
+    # (towards the wheel well) is open. It mounts on a flat foot against the body side, under the face.
+    s_i0 = -RI + THK
+    rr = F_['rr']
+    w_lb = max(FO - 2*rr, 1.0)                       # the lip curls down by its own radius
+    grid = np.linspace(s_i0, s_B, 800)
+    wg = w_in(grid)
+    low = np.where((grid > F_['Cc'][0]) & (wg <= THK + 0.05))[0]
+    s_f = float(grid[low[0]]) if len(low) else s_B - 1.0      # where the inside of the skin comes down to the foot
+    # clip hole: far enough in under the face that a clip head fits above the foot
+    need = THK + CLIP_HEAD
+    room = np.where((grid > F_['Cc'][0]) & (grid < s_f) & (w_in(grid + HOLE_D/2 + 2) >= need))[0]
+    clip_s = float(grid[room[-1]]) if len(room) else s_f - HOLE_D
+    s_ft = min(s_B - FOOT_MIN, clip_s - HOLE_D/2 - 3.0, s_f - 0.5)   # inner end of the foot
+    s_ft = max(s_ft, s_i0 + 2.0)
+    ss = np.linspace(s_i0, s_f, 40)
+    wv = np.maximum(w_in(ss), THK)
+    wv[1:-1] += 0.01*(-1.0)**np.arange(1, len(wv)-1)
+    if main:
+        front_profile.foot = (float(s_ft), float(s_B)); front_profile.clip_s = clip_s
+        front_profile.lip_bottom = w_lb
+    prof = out[:-1] + [(-RI, w_lb), (s_i0, w_lb)] + [(sv, c) for sv, c in zip(ss, wv)] + [(s_ft, THK), (s_ft, 0.0)]
+    return np.array(prof)
+base = front_profile(1.0)
+_filled_cache = {}
+def filled_outline(t):
+    """The flare's outside shape with the inside filled in (positive winding)."""
+    key = round(float(t), 4)
+    if key not in _filled_cache:
+        front_profile(key); q = front_profile.last_out
+        _filled_cache[key] = q if polyarea(q) > 0 else q[::-1]
+    return _filled_cache[key]
+FLIP = polyarea(base) < 0
+_fp_cache = {}
+def fp(f, sb=None):
+    key = (round(float(f), 4), None if sb is None else round(float(sb)*2)/2)   # most stations share a shape: work each out once
+    if key not in _fp_cache:
+        p = front_profile(*key); _fp_cache[key] = p[::-1] if FLIP else p
+    return _fp_cache[key]
+fprof = fp(1.0)
+_FO_MIN = 2*face_shape.lip_radius(THK) + 1.5
+SEAM_OUT = float(np.clip(SEAM_OUT, _FO_MIN, FLARE_OUT))
+SEAM_F = (SEAM_OUT - _FO_MIN) / max(FLARE_OUT - _FO_MIN, 1e-6)   # profile size (0..1) where the lip meets the flare
+M = len(fprof)
+# The body side varies by up to ~1.5 mm along the middle of the arch. Use one flat plane there so the long
+# pieces lie perfectly flat on the plate (the tape fills the small gap); only the curved ends follow the body.
+xsF_body = xsF.copy()
+_top = xsF.max(); _flat = np.where(np.abs(xsF - _top) < 1.5)[0]
+xsF = xsF.copy(); _a, _b = _flat[0], _flat[-1]
+xsF[_a:_b+1] = _top
+xsF[:_a] += _top - xsF_body[_a]; xsF[_b+1:] += _top - xsF_body[_b]
+I_RUN = None          # first station of the straight run along the bottom of the door (bumper lip on)
+if FRONT_LIP:
+    # Instead of fading out at the bumper corner, the flare turns forward round a rounded corner and runs along the
+    # bottom of the door, fading out just behind the door's front seam (the door is hinged there).
+    Zb, Rc = DOOR_BOTTOM_EDGE_Z, F_CORNER
+    _cz = (CF + Rc*nF)[:, 1] - (Zb + Rc)
+    _j = [i for i in range(len(CF) - 1, 0, -1) if CF[i, 0] < FRONT_WHEEL[0] and _cz[i] * _cz[i-1] <= 0]
+    if not _j: sys.exit('The front flare cannot turn along the door bottom - make "Door-bottom corner" smaller.')
+    ic_ = _j[0]
+    C_ = CF[ic_] + Rc*nF[ic_]; C_[1] = Zb + Rc
+    a0_ = np.arctan2(*(CF[ic_] - C_)[::-1]); a1_ = -np.pi/2
+    if a1_ > a0_: a1_ -= 2*np.pi
+    narc = max(8, int(Rc*abs(a1_ - a0_)/2.5))
+    arcp = np.array([C_ + Rc*np.array([np.cos(q), np.sin(q)]) for q in np.linspace(a0_, a1_, narc)[1:]])
+    y_end = DOOR_FRONT_Y + SEAM_GAP/2
+    if arcp[-1, 0] - y_end < SEAM_BLEND*0.5 + 20:
+        sys.exit('The door-bottom run is too short - shorten "Seam blend" or make the door-bottom corner smaller.')
+    nrun = int((arcp[-1, 0] - y_end)/2.5)
+    runp = np.c_[np.linspace(arcp[-1, 0], y_end, nrun + 1)[1:], np.full(nrun, Zb)]
+    n_arc = (C_ - arcp); n_arc /= np.linalg.norm(n_arc, axis=1, keepdims=True)
+    n_run = np.tile([0.0, 1.0], (nrun, 1))
+    # body plane: from the arch's value round the corner to the flat door side
+    u_ = smoothstep(np.linspace(0, 1, narc - 1))
+    xs_arc = xsF[ic_] + u_*(DOOR_SIDE_X - xsF[ic_]); xb_arc = xsF_body[ic_] + u_*(DOOR_SIDE_X - xsF_body[ic_])
+    CF = np.vstack([CF[:ic_ + 1], arcp, runp]); nF = np.vstack([nF[:ic_ + 1], n_arc, n_run])
+    xsF = np.r_[xsF[:ic_ + 1], xs_arc, np.full(nrun, DOOR_SIDE_X)]
+    xsF_body = np.r_[xsF_body[:ic_ + 1], xb_arc, np.full(nrun, DOOR_SIDE_X)]
+    I_RUN = ic_ + narc - 1
+front = Sweep(CF, nF, xsF, None, taper_ends=(True, not FRONT_LIP))
+if FRONT_LIP: front.seam_end = (SEAM_F, SEAM_BLEND)
+tapF = front.taper()
+front.profs = [fp(t) for t in tapF]
+
+# (bolt-on pocket style needs a solid-modelling library - see MOUNT above)
+HS, HP = 20.0, 8.0
+TOP, BOT = [], []
+arcH = np.r_[0, np.cumsum(np.linalg.norm(np.diff(CF + HS*nF, axis=0), axis=1))]
+def hole_patch(sw, hole, rings, i0):
+    ia, ib, ic = hole
+    ctr2 = sw.P[ic] + HS*sw.n[ic]; R = HOLE_D/2
+    out = []; circ = {}
+    for name, R_, sgn in (('t', TOP, 1.0), ('b', BOT, -1.0)):
+        loop = [(ia, j) for j in R_] + [(i, R_[-1]) for i in range(ia+1, ib+1)] + \
+               [(ib, j) for j in R_[-2::-1]] + [(i, R_[0]) for i in range(ib-1, ia, -1)]
+        B = [rings[i-i0][j] for i, j in loop]
+        Cc = []
+        for v in B:
+            dv = v[1:] - ctr2; dv /= np.linalg.norm(dv)
+            Cc.append(np.r_[v[0], ctr2 + R*dv])
+        circ[name] = Cc
+        want = np.array([sgn, 0, 0])
+        for k in range(len(B)):
+            k2 = (k+1) % len(B)
+            out.append(oriented((B[k], B[k2], Cc[k2]), want))
+            out.append(oriented((B[k], Cc[k2], Cc[k]), want))
+    Ct, Cb = circ['t'], circ['b']
+    for k in range(len(Ct)):
+        k2 = (k+1) % len(Ct)
+        mid = (Ct[k] + Cb[k2]) / 2
+        want = np.r_[0, ctr2 - mid[1:]]
+        out.append(oriented((Ct[k], Ct[k2], Cb[k2]), want))
+        out.append(oriented((Ct[k], Cb[k2], Cb[k]), want))
+    return out
+
+
+NSF = len(CF)
+def spots(cuts, per, sw, margin, ok):
+    """Evenly spread fixing positions per piece, only on stations allowed by ok (bool per station:
+    full size, clear of the door line), kept margin mm away from the piece ends."""
+    res = []
+    for k in range(len(cuts)-1):
+        a_, b_ = cuts[k], cuts[k+1]
+        idx = [i for i in range(a_, b_+1) if ok[i] and sw.arc[i] - sw.arc[a_] >= margin and sw.arc[b_] - sw.arc[i] >= margin]
+        if not idx or per <= 0: continue
+        lo, hi = idx[0], idx[-1]
+        for q in range(per):
+            ic = int(round(lo + (hi - lo)*(q + 0.5)/per))
+            ic = min(idx, key=lambda i: abs(i - ic))
+            if res and sw.arc[ic] - sw.arc[res[-1]] < 2*margin: continue
+            res.append(ic)
+    return res
+POCKETS = {}      # sweep name -> stations with a fixing (bolt pocket, or clip hole in the foot)
+def pocket_choice(name, sw, ok):
+    """Where the fixings go for these cuts; they are cut in after each piece is built."""
+    def fn(cuts):
+        POCKETS[name] = []
+        if HOLES_PER_SEG > 0 and MOUNT == 1:
+            POCKETS[name] = spots(cuts, HOLES_PER_SEG, sw, HOLE_D/2 + 10, ok)
+        if HOLES_PER_SEG > 0 and MOUNT == 0:
+            for ic in spots(cuts, HOLES_PER_SEG, sw, POCKET['boss'] + 4, ok):
+                k = int(np.searchsorted(cuts, ic, side='right')) - 1
+                k = min(max(k, 0), len(cuts) - 2)
+                if sw.arc[cuts[k+1]] - sw.arc[cuts[k]] >= 120:   # not on the short end caps (they print standing)
+                    POCKETS[name].append(ic)
+        return []
+    return fn
+
+# ---- pocket geometry (bolt-on / pocket style) ----
+POCKET = {}
+import manifold3d as mf
+def _to_manifold(V, F):
+    return mf.Manifold(mf.Mesh(vert_properties=np.asarray(V, np.float32), tri_verts=np.asarray(F, np.uint32)))
+def _tris_to_manifold(T):
+    Vv = T.reshape(-1, 3); uniq, inv = np.unique(Vv.round(4), axis=0, return_inverse=True)
+    return _to_manifold(uniq, inv.reshape(-1, 3))
+def _from_manifold(m):
+    out = m.to_mesh()
+    V = np.asarray(out.vert_properties)[:, :3].astype(float); Fi = np.asarray(out.tri_verts)
+    return V[Fi]
+if MOUNT == 0:
+    _o = front_profile.outer                                   # outer outline at full size: (s, w)
+    _face = _o[1:-1]
+    _fs = np.argsort(_face[:, 0])
+    face_w = lambda sv: np.interp(sv, _face[_fs, 0], _face[_fs, 1])
+    _sgrid = np.linspace(_face[:, 0].min(), _face[:, 0].max(), 400)
+    _slope = np.gradient(face_w(_sgrid), _sgrid)
+    face_dw = lambda sv: np.interp(sv, _sgrid, _slope)
+    WASHER = 2.0 * HOLE_D                    # washer outside diameter (M6 -> ~12-13 mm)
+    R_SEAT = WASHER/2 + 0.75                 # flat ledge the washer sits on
+    HEAD = 0.7*HOLE_D + 1.6 + 1.0            # bolt head + washer + 1 mm so it sits below the face
+    DRAFT = np.radians(15)                   # taper of the pocket wall
+    R_RIM, R_BOT = 2.0, 1.2                  # rounded rim, rounded inside corner at the ledge
+    # pocket centre: where the face is a bit over half way out
+    _cand = _sgrid[(face_w(_sgrid) > 0.5*FLARE_OUT)]
+    S_P = float(_cand.max()) if len(_cand) else float(_sgrid[len(_sgrid)//2])
+    S_P = float(np.clip(S_P, max(front_profile.sR, 0.0) + R_SEAT + 8, _face[:, 0].max() - R_SEAT - 3))
+    _rim_low = min(face_w(S_P + R_SEAT), face_w(S_P - R_SEAT))
+    W_L = max(2.0, _rim_low - HEAD)          # height of the washer ledge above the paint
+    POCKET.update(s=S_P, wl=W_L, seat=R_SEAT)
+
+    def _cutter_rz(phi):
+        """Outline (r, w) of the pocket cutter in one direction phi around the bolt axis."""
+        sp, cp = np.sin(phi), np.cos(phi)
+        rc = lambda w: R_SEAT + (w - W_L)*np.tan(DRAFT)
+        w = face_w(S_P)
+        for _ in range(30):                  # where the tapered wall meets the face
+            w = face_w(S_P + rc(w)*sp)
+        X = np.array([rc(w), w])
+        m = face_dw(S_P + X[0]*sp) * sp      # face slope seen in this direction
+        d1 = np.array([np.tan(DRAFT), 1.0]); d1 /= np.linalg.norm(d1)
+        d2 = np.array([1.0, m]); d2 /= np.linalg.norm(d2)
+        th = np.arccos(np.clip(np.dot(d1, d2), -1, 1))
+        L = R_RIM * np.tan(th/2)
+        P1 = X - d1*L
+        n1 = np.array([d1[1], -d1[0]])
+        C = P1 + n1*R_RIM
+        a0 = np.arctan2(*(P1 - C)[::-1]); a1 = np.arctan2(*((X + d2*L) - C)[::-1])
+        if a1 > a0: a1 -= 2*np.pi
+        pts = []
+        cb = np.array([R_SEAT - R_BOT, W_L + R_BOT])  # rounded inside corner at the ledge
+        for q in np.linspace(-np.pi/2, -DRAFT, 5):
+            pts.append(cb + R_BOT*np.array([np.cos(q), np.sin(q)]))
+        pts.append(P1)
+        for q in np.linspace(a0, a1, 8)[1:]:
+            pts.append(C + R_RIM*np.array([np.cos(q), np.sin(q)]))
+        d3 = np.array([1.0, m + 0.35]); d3 /= np.linalg.norm(d3)
+        pts.append(pts[-1] + 4*d3)
+        pts.append(np.array([pts[-1][0], FLARE_OUT + 12]))
+        return np.array(pts)
+    NPHI = 72
+    _phis = np.linspace(0, 2*np.pi, NPHI, endpoint=False)
+    _prof = np.array([_cutter_rz(ph) for ph in _phis])          # (NPHI, K, 2)
+    POCKET['boss'] = float(_prof[:, 5, 0].max() + R_RIM + 2.5)   # solid round boss holding the pocket
+    POCKET['outline'] = _prof[NPHI//4].tolist()                  # section through the pocket centre (towards +s)
+    POCKET['outline_m'] = _prof[3*NPHI//4].tolist()
+
+    def _local_mesh(rings, w_bottom, w_top):
+        """Closed solid of revolution-like shape from rings[(NPHI, K, 2)] in local (r, w) per direction."""
+        K = rings.shape[1]
+        V = []
+        for k in range(K):
+            for i, ph in enumerate(_phis):
+                r_, w_ = rings[i, k]
+                V.append((r_*np.cos(ph), r_*np.sin(ph), w_))
+        V.append((0, 0, w_bottom)); V.append((0, 0, w_top))
+        bc, tc = len(V) - 2, len(V) - 1
+        F = []
+        for k in range(K - 1):
+            for i in range(NPHI):
+                a, b = k*NPHI + i, k*NPHI + (i + 1) % NPHI
+                c, d = a + NPHI, b + NPHI
+                F += [(a, b, d), (a, d, c)]
+        for i in range(NPHI):
+            F.append((bc, (i + 1) % NPHI, i))
+            F.append((tc, (K-1)*NPHI + i, (K-1)*NPHI + (i + 1) % NPHI))
+        V, F = np.array(V, float), np.array(F, np.int64)
+        vol = np.einsum('ij,ij->i', V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])).sum()
+        if vol < 0: F = F[:, [0, 2, 1]]
+        return V, F
+    POCKET['cutter'] = _local_mesh(_prof, W_L, FLARE_OUT + 12)
+
+    def _frame(ic, sw):
+        """Local frame at station ic: u along the flare, v towards the body (s), w out from the body."""
+        base, ev, ew = sw.frame(ic)
+        return base + S_P*ev, sw.tangent(ic), ev, ew
+    _filled = {}
+    def apply_pockets(T, ics, sw):
+        """Add a boss and cut a pocket + bolt hole for each pocket station inside this piece."""
+        if not ics: return T
+        if id(sw) not in _filled:
+            _filled[id(sw)] = sw.with_profs([filled_outline(t) for t in sw.taper()])
+        m = _tris_to_manifold(T)
+        for ic in ics:
+            O, eu, ev, ew = _frame(ic, sw)
+            R = np.c_[eu, ev, ew]                                  # local -> truck rotation (columns)
+            if np.linalg.det(R) < 0: R[:, 0] *= -1                 # keep it a pure rotation (no mirror)
+            def place(V): return np.asarray(V) @ R.T + O
+            arcpos = sw.arc[ic]
+            ia = int(np.searchsorted(sw.arc, arcpos - POCKET['boss'] - 6))
+            ib = int(np.searchsorted(sw.arc, arcpos + POCKET['boss'] + 6))
+            F_ = _tris_to_manifold(_filled[id(sw)].build(max(ia, 0), min(ib, len(sw.P)-1)))
+            boss = mf.Manifold.cylinder(FLARE_OUT + 10, POCKET['boss'], POCKET['boss'], 72)
+            hole = mf.Manifold.cylinder(FLARE_OUT + 20, HOLE_D/2, HOLE_D/2, 48).translate([0, 0, -5])
+            M4 = np.c_[R, O]
+            boss = boss.transform(M4) ^ F_
+            Vc, Fc = POCKET['cutter']
+            cut = _to_manifold(place(Vc), Fc)
+            m = (m + boss) - cut - hole.transform(M4)
+        if os.environ.get('ACTY_DEBUG'): print(f'    [pockets] {len(ics)} in piece: status {m.status()}, genus {m.genus()}, volume {m.volume()/1000:.0f} cm3')
+        return _from_manifold(m)
+else:
+    POCKET['boss'] = 0.0
+    def apply_pockets(T, ics, sw): return T
+
+def pocket_section():
+    """Cross-section of one pocket for the window's drawing (s, w polygons)."""
+    if MOUNT != 0: return None
+    B = POCKET['boss']; S_P = POCKET['s']; o = front_profile.outer
+    lo, hi = max(S_P - B, o[:, 0].min() + THK), min(S_P + B, o[:, 0].max())
+    boss = [(lo, 0.0), (hi, 0.0)] + [(sv, float(face_w(sv))) for sv in np.linspace(hi, lo, 30)]
+    right = [(S_P + r_, w_) for r_, w_ in POCKET['outline'] if w_ <= face_w(S_P + r_) + 0.01]
+    left = [(S_P - r_, w_) for r_, w_ in POCKET['outline_m'] if w_ <= face_w(S_P - r_) + 0.01]
+    void = right + left[::-1]
+    hole = [(S_P - HOLE_D/2, 0.0), (S_P + HOLE_D/2, 0.0), (S_P + HOLE_D/2, POCKET['wl']), (S_P - HOLE_D/2, POCKET['wl'])]
+    return {'boss': boss, 'void': void, 'hole': hole}
+
+# hidden mounting (MOUNT 1): holes in the mounting foot for push-in plastic trim clips (like OEM flares).
+# Push the clips into the flare's foot, then press the flare onto matching holes drilled in the body side.
+TAB_W = 24.0                     # keep cuts this far from fixings
+CLIP_S = front_profile.clip_s    # clip hole position across the foot (full-size profile)
+def axis_frame(w):
+    """Rotation (columns a, b, w) that turns the z axis into direction w."""
+    a = np.cross(w, [0, 0, 1.0]) if abs(w[2]) < 0.9 else np.cross(w, [1.0, 0, 0])
+    a /= np.linalg.norm(a); b = np.cross(w, a)
+    return np.c_[a, b, w]
+def apply_clip_holes(T, ics, sw):
+    if not ics: return T
+    m = _tris_to_manifold(T)
+    for ic in ics:
+        base, sd, wd = sw.frame(ic)
+        O = base + CLIP_S*sd - 5.0*wd                                  # cylinder runs out from the body through the foot
+        m = m - mf.Manifold.cylinder(THK + 10.0, HOLE_D/2, HOLE_D/2, 40).transform(np.c_[axis_frame(wd), O])
+    return _from_manifold(m)
+def apply_fixings(T, ics, sw):
+    return apply_pockets(T, ics, sw) if MOUNT == 0 else apply_clip_holes(T, ics, sw)
+
+# ======================= REAR FLARE =======================
+# The rear uses exactly the same cross-section as the front. Its top is kept under a bed side folded out
+# flat, so along the top run the profile hangs down beside the tyre. The tyre's outer sidewall is ~8 mm
+# inboard of the body line the flare sits on, so the tyre moves up and down past it, never into it.
+R_TOP = min(FLAT_SIDE_Z - R_FOLD_CLEAR, HINGE_Z_BOT) - 2.0   # highest point of the rear flare
+XB_R = SILL_X + 0.8
+TYRE_X_R = FIT['outer_x']                # outer sidewall of the rear tyre (stock 685, scan)
+S_B = float(front_profile.outer[0, 0])   # how far the profile reaches onto the body at full size
+# Along the top run the flare's edge sits on the metal edge of the opening. There is only R_TOP - ZU of room
+# above it under a folded-flat bed side, so the face is made steeper there; it blends back to the normal
+# face through the corners, and the legs use the normal profile.
+R_EDGE_Z = 544.0                         # top edge of the metal opening over the rear wheel (scan)
+S_B_MIN = max(-REACH_IN + 2*face_shape.lip_radius(THK) + 6.0, 8.0)   # least the steepest face can reach onto the body
+ZU = min(R_EDGE_Z, R_TOP - S_B_MIN)      # the profile's arch-edge line along the top run
+S_B_TOP = min(S_B, R_TOP - ZU)           # how far onto the body the face reaches along the top run
+R_PANEL_BOTTOM_Z = 365.0                # bottom of the body panels beside the rear wheel (scan); below it there is no metal
+R_LEG_BOTTOM = R_PANEL_BOTTOM_Z + END_ABOVE_EDGE   # rear legs end where the panels do
+# Edges of the panels beside the rear wheel, measured from the scan: the front edge of the panel ahead of
+# the wheel and the front edge of the mud flap behind it. Both lean ~24 deg, tops towards the tyre.
+EDGE_F = (855.0, 500.0)
+EDGE_B = (1328.0, 500.0)
+def _leg_y(edge, side, z):            # side -1 = front leg, +1 = back leg
+    k = np.tan(np.radians(R_LEG_ANGLE))
+    return edge[0] + (-side)*k*(z - edge[1])
+yF, yR = _leg_y(EDGE_F, -1, ZU), _leg_y(EDGE_B, 1, ZU)   # where the legs meet the top line
+def rear_path(step=2.5):
+    """Front leg (bottom up) -> rounded corner -> top -> rounded corner -> back leg (top down)."""
+    K = [np.array([_leg_y(EDGE_F, -1, R_LEG_BOTTOM), R_LEG_BOTTOM]), np.array([yF, ZU]),
+         np.array([yR, ZU]), np.array([_leg_y(EDGE_B, 1, R_LEG_BOTTOM), R_LEG_BOTTOM])]
+    pts = [K[0]]
+    for i in (1, 2):
+        a = K[i] - K[i-1]; a /= np.linalg.norm(a); bvec = K[i+1] - K[i]; bvec /= np.linalg.norm(bvec)
+        th = np.arccos(np.clip(a @ bvec, -1, 1))
+        L = R_CORNER*np.tan(th/2)
+        T1, T2 = K[i] - a*L, K[i] + bvec*L
+        n_in = np.array([a[1], -a[0]])                         # right-hand side = towards the tyre
+        C = T1 + n_in*R_CORNER
+        a0 = np.arctan2(*(T1 - C)[::-1]); a1 = np.arctan2(*(T2 - C)[::-1])
+        if a1 > a0: a1 -= 2*np.pi
+        seg = np.linalg.norm(T1 - pts[-1]); n_ = max(2, int(seg/step))
+        pts += [pts[-1] + (T1 - pts[-1])*t for t in np.linspace(0, 1, n_, endpoint=False)[1:]]
+        n_ = max(4, int(R_CORNER*abs(a1 - a0)/step))
+        pts += [C + R_CORNER*np.array([np.cos(q), np.sin(q)]) for q in np.linspace(a0, a1, n_)]
+    seg = np.linalg.norm(K[3] - pts[-1]); n_ = max(2, int(seg/step))
+    pts += [pts[-1] + (K[3] - pts[-1])*t for t in np.linspace(0, 1, n_ + 1)[1:]]
+    P_ = np.array(pts, float)
+    keep_ = np.r_[True, np.linalg.norm(np.diff(P_, axis=0), axis=1) > 1e-6]; P_ = P_[keep_]
+    tg_ = np.gradient(P_, axis=0); tg_ /= np.linalg.norm(tg_, axis=1, keepdims=True)
+    N_ = np.c_[-tg_[:, 1], tg_[:, 0]]                         # left-hand normal = away from the tyre
+    return P_, N_
+if REAR and ZU < R_LEG_BOTTOM + 0.6*R_CORNER + 40:
+    sys.exit('The rear flare has no room under a folded-flat bed side - reduce the fold clearance.')
+yF, yR = _leg_y(EDGE_F, -1, ZU), _leg_y(EDGE_B, 1, ZU)   # where the legs meet the top line
+if REAR:
+    PR, nR = rear_path()
+    rear = Sweep(PR, nR, np.full(len(PR), XB_R), None)
+    tapR = rear.taper()
+    # 0 on the legs -> 1 along the top run, blended through the corners by the path direction
+    _lean = np.sin(np.radians(R_LEG_ANGLE))
+    topw = smoothstep((np.abs(nR[:, 1]) - _lean) / (1 - _lean)) if S_B_TOP < S_B - 0.5 else np.zeros(len(PR))
+    sbR = S_B + topw*(S_B_TOP - S_B)
+    rear.profs = [fp(t) if w < 1e-3 else fp(t, sb) for t, w, sb in zip(tapR, topw, sbR)]
+    NSR = len(PR)
+    legs_ok = (tapR >= 1 - 1e-9) & (topw < 1e-3)   # fixings where the rear flare has the normal full-size profile
+
+# ======================= DOOR LINE (front) =======================
+# The front wheel arch is cut into the door: over the top of the arch the door's bottom edge IS the arch
+# edge, and behind it the door's bottom shut line runs level at ~546.8 mm. The front flare is split the same
+# way: level along the shut line behind the arch, then straight down through the lip where the shut line
+# meets the arch - with the same gap as the door. The door hinges at the front, so its piece swings out
+# and slightly forward, away from the piece on the cab, never into it.
+DOOR_Z, DOOR_GAP = 546.8, 3.0
+DOOR_REAR_Y, DOOR_FRONT_Y, DOOR_BOTTOM_Z = -387.0, -1432.0, 278.0
+EASE = [(0.5, 0.9), (1.0, 0.3)]          # rounded-over outer edges at the joint: (distance from the cut face, depth)
+G2 = DOOR_GAP / 2
+_k = int(np.argmax((CF[:, 1] >= DOOR_Z) & (np.arange(NSF) > 0)))
+Y_SHUT = float(np.interp(DOOR_Z, [CF[_k-1, 1], CF[_k, 1]], [CF[_k-1, 0], CF[_k, 0]]))   # where the shut line meets the arch
+_rings = [front.P[i] + front.profs[i][:, :1]*front.n[i] for i in range(NSF)]
+_cab = np.array([np.any((r[:, 0] > Y_SHUT + G2 - 2) & (r[:, 1] < DOOR_Z - G2 + 2)) for r in _rings])
+_door = np.array([np.any((r[:, 0] < Y_SHUT - G2 + 2) | (r[:, 1] > DOOR_Z + G2 - 2)) for r in _rings])
+if not _cab.any() or not _door.any() or np.argmax(_door) < 1:
+    sys.exit('The front flare ends too high to split at the door line - lower "Ends above body edge".')
+I_LO = int(np.argmax(_door)) - 1                       # door run: I_LO..end
+I_HI = min(int(np.where(_cab)[0][-1]) + 1, NSF - 1)    # cab run: 0..I_HI
+if tapF[max(I_LO - 8, 0)] < 1 - 1e-9:
+    sys.exit('The end taper reaches the door line - shorten "End taper length".')
+_door_clear = 25.0
+ok_front = (tapF >= 1 - 1e-9) & ((front.arc < front.arc[I_LO] - _door_clear) | (front.arc > front.arc[I_HI] + _door_clear))
+_ease_sweeps = {}
+def _inset_sweep(c):
+    """The flare's outer shape shrunk by c mm, around the door line (for rounding over the joint edges)."""
+    if c not in _ease_sweeps:
+        o = front_profile.outer
+        o = o if polyarea(o) > 0 else o[::-1]
+        cs = mf.CrossSection([o], mf.FillRule.Positive).offset(-c, mf.JoinType.Round, 2.0, 64)
+        poly = max((np.asarray(q) for q in cs.to_polygons()), key=lambda q: abs(polyarea(q)))
+        poly = poly if polyarea(poly) > 0 else poly[::-1]
+        poly = poly[::-1] if FLIP else poly
+        i0, i1 = max(I_LO - 8, 0), min(I_HI + 8, NSF - 1)
+        sw = Sweep(front.P[i0:i1+1], front.n[i0:i1+1], front.xb[i0:i1+1], [poly]*(i1 - i0 + 1))
+        _ease_sweeps[c] = _tris_to_manifold(sw.build(0, i1 - i0))
+    return _ease_sweeps[c]
+def _box(y0, y1, z0, z1):
+    return mf.Manifold.cube([4000.0, y1 - y0, z1 - z0]).translate([-2000.0, y0, z0])
+def door_trim(T, side):
+    """side 'body' keeps the piece on the cab (behind and below the door line), 'door' the rest;
+    the outer edges at the joint are rounded over."""
+    m = _tris_to_manifold(T)
+    Y, Z, LO, HI = Y_SHUT, DOOR_Z, -1000.0, 3000.0
+    if side == 'body':
+        m = m ^ _box(Y + G2, HI, LO, Z - G2)
+        slab = lambda t: _box(Y + G2 - 1, Y + G2 + t, LO, Z - G2 + 1) + _box(Y + G2 - 1, HI, Z - G2 - t, Z - G2 + 1)
+    else:
+        m = m - _box(Y - G2, HI, LO, Z + G2)
+        slab = lambda t: _box(Y - G2 - t, Y - G2 + 1, LO, Z + G2 + t) + _box(Y - G2 - t, HI, Z + G2 - 1, Z + G2 + t)
+    for t, c in EASE:
+        m = m - (slab(t) - _inset_sweep(c))
+    return _from_manifold(m)
+def door_cut_line():
+    """The split in the side view: up from the lip at the shut point, then back along the shut line to the outer edge."""
+    lip = front.P - REACH_IN*front.n
+    k = [i for i in range(NSF - 1) if (lip[i, 0] - Y_SHUT)*(lip[i+1, 0] - Y_SHUT) <= 0 and lip[i, 1] > 400]
+    z_lip = float(lip[k[0], 1]) if k else DOOR_Z - REACH_IN
+    out = front.P + S_B*front.n
+    k = [i for i in range(I_LO, I_HI) if (out[i, 1] - DOOR_Z)*(out[i+1, 1] - DOOR_Z) <= 0]
+    y_out = float(out[k[0], 0]) if k else Y_SHUT + 40
+    return [[Y_SHUT, z_lip], [Y_SHUT, DOOR_Z], [y_out, DOOR_Z]]
+
+# ======================= FRONT BUMPER LIP =======================
+# The same profile along the bottom edge of the front bumper: from the middle of the front, round the front corner
+# and back along the side, fading out just in front of the door's front seam (the door swings open past it).
+# tools/measure_lip.py measured it from the scan: per station the face at the bottom edge, its outward normal,
+# the height of the edge and the lean of the face over the mounting zone.
+lip, NSL = None, 0
+if FRONT_LIP:
+    LP = np.load(os.path.join(HERE, 'lip.npy'))           # px, py, nx, ny, edge z, lean
+    _y_end = DOOR_FRONT_Y - SEAM_GAP/2
+    _past = np.where(LP[:, 1] > _y_end)[0]
+    L2 = LP[:_past[0]] if len(_past) else LP.copy()
+    if len(_past):
+        _a, _b = LP[_past[0] - 1], LP[_past[0]]
+        L2 = np.vstack([L2, _a + (_y_end - _a[1])/(_b[1] - _a[1])*(_b - _a)])
+    L2 = L2.copy()
+    L2[0, 0], L2[0, 2:4] = 0.0, (0.0, -1.0)               # the two halves meet in the plane x = 0
+    _n = L2[:, 2:4] / np.linalg.norm(L2[:, 2:4], axis=1, keepdims=True)
+    _k = L2[:, 5]
+    P3L = np.c_[L2[:, 0], L2[:, 1], L2[:, 4]]
+    S3L = np.c_[_k[:, None]*_n, np.ones(len(L2))]; S3L /= np.linalg.norm(S3L, axis=1, keepdims=True)
+    W3L = np.c_[_n, -_k]; W3L /= np.linalg.norm(W3L, axis=1, keepdims=True)
+    lip = Sweep3(P3L, S3L, W3L, None, taper_ends=(False, False))
+    lip.seam_end = (SEAM_F, SEAM_BLEND)
+    # line the lip's end up with the flare across the seam: the bumper face sits ~1 mm inside the door skin and its
+    # bottom edge ~1 mm higher, so over the blend the lip's outer surface is eased out and its edge down to match
+    _u = smoothstep(1 - (lip.arc[-1] - lip.arc) / max(SEAM_BLEND, 1.0))
+    P3L[:, 2] += _u*(DOOR_BOTTOM_EDGE_Z - P3L[-1, 2])
+    lip.wstretch = _u*max(DOOR_SIDE_X - P3L[-1, 0], 0.0)
+    tapL = lip.taper()
+    lip.profs = [fp(t) for t in tapL]
+    NSL = len(P3L)
+    lip_ok = tapL >= 1 - 1e-9
+# The door is hinged at its front, so when it opens the front end of its flare piece swings forward and in.
+# Behind its visible end the lip is relieved (hidden) along the path that end takes, with 2 mm to spare.
+# The hinge isn't visible in the scan. Its axis is taken 5 mm inside the door skin and 25 mm behind the seam:
+# that is where it has to be for the stock door's own front edge to swing back and in, clear of the bumper end
+# 3 mm in front of it (as it does). The door opens to 80 degrees.
+HINGE_XY, DOOR_OPEN = np.array([DOOR_SIDE_X - 5.0, DOOR_FRONT_Y + 25.0]), 80.0
+_swing = {}
+def door_swing():
+    """Space the front end of the door's flare piece passes through as the door opens."""
+    if 'm' not in _swing:
+        i0 = int(np.argmax(front.arc >= front.arc[-1] - 160))
+        D = _tris_to_manifold(front.build(i0, NSF - 1))
+        hx, hy = HINGE_XY
+        parts = []
+        for th in np.arange(0.0, DOOR_OPEN + 0.01, 2.0):
+            for dy in (0.0, -2.0):
+                parts.append(D.translate([-hx, -hy, 0]).rotate([0, 0, -th]).translate([hx, hy + dy, 0]))
+        _swing['m'] = mf.Manifold.batch_boolean(parts, mf.OpType.Add)
+    return _swing['m']
+def lip_post(T, a, b):
+    T = apply_fixings(T, [ic for ic in POCKETS.get('lip', []) if a < ic < b], lip)
+    if b >= NSL - 1 and FRONT_LIP:
+        m = _tris_to_manifold(T)
+        cut = m - door_swing()
+        if cut.volume() < m.volume() - 1e-3:
+            _swing['cut'] = m.volume() - cut.volume()
+            T = _from_manifold(cut)
+    return T
+
+# ======================= printers =======================
+def _find_bambu():
+    """Bambu Studio's install folder (set BAMBU_STUDIO to override)."""
+    cands = [os.environ.get('BAMBU_STUDIO', ''), r'C:\Program Files\Bambu Studio',
+             '/Applications/BambuStudio.app/Contents', '/Applications/BambuStudio.app/Contents/Resources',
+             os.path.expanduser('~/.local/share/BambuStudio'), '/opt/bambu-studio', '/usr/share/bambu-studio']
+    for c in cands:
+        if c and os.path.isdir(os.path.join(c, 'resources', 'profiles')):
+            return c
+    return cands[1]
+BBL = _find_bambu()
+PROFILES = os.path.join(BBL, 'resources', 'profiles', 'BBL')
+def have(kind, name): return os.path.exists(os.path.join(PROFILES, kind, name + '.json'))
+PRINTERS = {
+    # bed = full plate (mm); usable = area parts may use (x0, y0, x1, y1); no_go = excluded rectangles;
+    # rects = largest usable rectangles (either way round) for sizing pieces. Values from Bambu Studio's
+    # own printer profiles (P2S, H2C) and published specs (H3C: 330 x 320 x 325).
+    0: dict(name='P2S', bed=(256, 256), usable=(0, 0, 256, 256), no_go=[],   # 0.4 nozzle profile: whole plate
+            rects=[(256, 256)], height=256,
+            machine='Bambu Lab P2S 0.4 nozzle', process='0.20mm Standard @BBL P2S',
+            fil={0: 'Bambu PETG HF @BBL P2S 0.4 nozzle', 1: 'Bambu ASA @BBL P2S 0.4 nozzle'}),
+    1: dict(name='H2C', bed=(330, 320), usable=(25, 0, 325, 320), no_go=[],   # area both nozzles can reach
+            rects=[(300, 320)], height=320,
+            machine='Bambu Lab H2C 0.4 nozzle', process='0.20mm Standard @BBL H2C',
+            fil={0: 'Bambu PETG HF @BBL H2C', 1: 'Bambu ASA @BBL H2C'}),
+    2: dict(name='H3C', bed=(330, 320), usable=(0, 0, 330, 320), no_go=[],    # every toolhead reaches the full plate
+            rects=[(330, 320)], height=325,
+            machine='Bambu Lab H3C 0.4 nozzle', process='0.20mm Standard @BBL H3C',
+            fil={0: 'Bambu PETG HF @BBL H3C', 1: 'Bambu ASA @BBL H3C'}),
+}
+PR_ = PRINTERS[int(PRINTER)]
+if PR_['name'] == 'H3C' and not have('machine', PR_['machine']):
+    # this Bambu Studio has no H3C profile yet: lay out for the H2C's shared-nozzle area so the file
+    # opens with H2C settings and is still valid when you switch the printer to H3C
+    PR_ = dict(PRINTERS[1], name='H3C', label_presets='H2C')
+EDGE = 6.0        # room for the brim around each piece (same margin the plate layout uses)
+FIT_RECTS = [(a - 2*EDGE, b - 2*EDGE) for a, b in PR_['rects']]
+FIT_H = PR_['height'] - 5
+
+# ======================= orienting pieces for printing =======================
+OVERHANG_NZ = -0.72     # faces pointing down more steeply than ~44 deg from horizontal need support
+def rot_to_down(d):
+    """Rotation matrix that turns direction d to point straight down (-Z)."""
+    d = d/np.linalg.norm(d); t = np.array([0, 0, -1.0])
+    v = np.cross(d, t); c = float(d @ t)
+    if np.linalg.norm(v) < 1e-7 or 1 + c < 1e-7:
+        return np.eye(3) if c > 0 else np.diag([1.0, -1.0, -1.0])
+    vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + vx + vx @ vx * (1/(1 + c))
+def score(T, R):
+    V = T.reshape(-1,3) @ R.T
+    V[:,2] -= V[:,2].min()
+    Tr = V.reshape(-1,3,3)
+    n = np.cross(Tr[:,1]-Tr[:,0], Tr[:,2]-Tr[:,0]); a = np.linalg.norm(n, axis=1)/2
+    nz = n[:,2]/np.maximum(2*a, 1e-12)
+    zc = Tr[:,:,2].mean(1); zmax = Tr[:,:,2].max(1)
+    bed = (nz < -0.98) & (zmax < 0.3)
+    over = (nz < OVERHANG_NZ) & ~bed
+    contact = a[bed].sum()
+    hgt = V[:,2].max()
+    s = a[over].sum() + 20*hgt + 300*max(0, hgt - 80) + (1e6 if contact < 150 else 0)   # tall thin shells topple: keep pieces low
+    return s, a[over].sum(), contact, V[:,2].max()
+def hull2d(P):
+    P = np.unique(P.round(3), axis=0); P = P[np.lexsort((P[:,1], P[:,0]))]
+    if len(P) < 3: return P
+    def half(pts):
+        h = []
+        for p in pts:
+            while len(h) >= 2 and ((h[-1][0]-h[-2][0])*(p[1]-h[-2][1]) - (h[-1][1]-h[-2][1])*(p[0]-h[-2][0])) <= 0: h.pop()
+            h.append(p)
+        return h
+    lo, up = half(P), half(P[::-1])
+    return np.array(lo[:-1] + up[:-1])
+def best_yaw(V):
+    H = hull2d(V[:,:2]); best = None
+    for deg in np.arange(0, 180, 1.0):
+        a = np.radians(deg); c, s_ = np.cos(a), np.sin(a)
+        X = H[:,0]*c - H[:,1]*s_; Y = H[:,0]*s_ + H[:,1]*c
+        w, d = X.max()-X.min(), Y.max()-Y.min()
+        fits = any((w <= A and d <= B) or (d <= A and w <= B) for A, B in FIT_RECTS)
+        key = (not fits, w*d)
+        if best is None or key < best[0]: best = (key, a, w, d, fits)
+    return best[1], best[2], best[3], best[4]
+def orient(T):
+    """Pick the resting face that needs the least support and fits the plate."""
+    n = np.cross(T[:,1]-T[:,0], T[:,2]-T[:,0]); a = np.linalg.norm(n, axis=1)
+    nu = n/np.maximum(a, 1e-12)[:,None]
+    key = np.round(nu*6).astype(int)
+    groups = {}
+    for k_, ar, nv in zip(map(tuple, key), a, nu):
+        g = groups.setdefault(k_, [0.0, np.zeros(3)]); g[0] += ar; g[1] += ar*nv
+    cands = [g[1]/np.linalg.norm(g[1]) for g in sorted(groups.values(), key=lambda g: -g[0])[:14]]
+    scored = sorted(((score(T, rot_to_down(d))[0], i, d) for i, d in enumerate(cands)), key=lambda t: t[0])
+    refined = []
+    for _, _, d in scored[:3]:
+        u = np.cross(d, [0.3, 0.5, 0.8]); u /= np.linalg.norm(u); v = np.cross(d, u)
+        for da in (-6, -3, 0, 3, 6):
+            for db in (-6, -3, 0, 3, 6):
+                dd = d + np.tan(np.radians(da))*u + np.tan(np.radians(db))*v
+                refined.append((score(T, rot_to_down(dd))[0], len(refined), dd))
+    for sc, _, d in sorted(refined + scored, key=lambda t: t[0]):
+        R = rot_to_down(d)
+        V = T.reshape(-1,3) @ R.T
+        V -= V.min(0)
+        yaw, w, dep, fits = best_yaw(V)
+        if fits and V[:,2].max() <= FIT_H:
+            c, s_ = np.cos(yaw), np.sin(yaw)
+            V = V @ np.array([[c, s_, 0], [-s_, c, 0], [0, 0, 1]])
+            V -= V.min(0)
+            _, over, contact, hgt = score(V.reshape(-1,3,3), np.eye(3))
+            return V.reshape(-1,3,3), dict(w=w, d=dep, h=hgt, support=over, contact=contact)
+    return None, None
+def mirror_piece(T):
+    T = T.copy(); T[...,0] *= -1; T = T[:, [0,2,1]]
+    V = T.reshape(-1,3); V -= V.min(0); return V.reshape(-1,3,3)
+
+def footprint_fits(sw, i0, i1):
+    """Quick check: does this piece fit the plate lying on its body side?"""
+    idx = list(range(i0, i1 + 1, 3)) + [i1]
+    wd = np.mean([sw.frame(i)[2] for i in idx], axis=0); wd /= np.linalg.norm(wd)
+    R = axis_frame(wd)
+    pts = np.vstack([sw.ring(i) for i in idx]) @ R[:, :2]
+    return best_yaw(pts)[3]
+def end_caps(sw, xs, tol=1.5):
+    """Stations where the body starts curving in near each end; the curved bit becomes its own short piece."""
+    top = np.max(xs); flat = np.where(np.abs(xs - top) < tol)[0]
+    a, b = flat[0], flat[-1]
+    cuts = []
+    if 20 < sw.arc[a] < 160: cuts.append(int(a))
+    if 20 < sw.arc[-1] - sw.arc[b] < 160: cuts.append(int(b))
+    return cuts
+def choose_cuts(sw, r0, r1, n, caps=(), avoid=()):
+    """Cuts for n pieces between the end caps (short curved ends that print standing), or None if a piece
+    would not fit the printer."""
+    lo = max([b for a, b in caps if a == r0], default=r0)
+    hi = min([a for a, b in caps if b == r1], default=r1)
+    cuts = sorted(set([r0, lo, hi, r1] + list(np.linspace(lo, hi, n + 1).round().astype(int))))
+    for k in range(1, len(cuts)-1):           # keep cuts clear of fixings
+        for ic in avoid:
+            if abs(sw.arc[cuts[k]] - sw.arc[ic]) < TAB_W:
+                cuts[k] = int(np.searchsorted(sw.arc, sw.arc[ic] + np.sign(cuts[k]-ic or 1)*(TAB_W + 5)))
+    cuts = sorted(set(min(max(c, r0), r1) for c in cuts))
+    if all(footprint_fits(sw, a, b) for a, b in zip(cuts[:-1], cuts[1:]) if (a, b) not in caps):
+        return cuts
+    return None
+def preview_cuts(sw, r0, r1, n_min=1, caps=()):
+    for n in range(max(1, n_min), 25):
+        c = choose_cuts(sw, r0, r1, n, caps)
+        if c: return c
+    return [r0, r1]
+def split_run(sw, r0, r1, label, holes_fn=lambda cuts: [], n_min=1, caps=(), post=None):
+    """Use the fewest pieces for which every piece fits the printer, oriented for least support."""
+    for n in range(max(1, n_min), 25):
+        cuts = choose_cuts(sw, r0, r1, n, caps)
+        if cuts is None: continue
+        holes = holes_fn(cuts)
+        pieces = []
+        for k in range(len(cuts)-1):
+            T = sw.build(cuts[k], cuts[k+1], holes, ())
+            if post: T = post(T, cuts[k], cuts[k+1])
+            P, info = orient(T)
+            if P is None: break
+            pieces.append((P, info))
+        else:
+            return pieces, cuts
+    sys.exit(f'{label}: could not split into pieces that fit the {PR_["name"]}')
+
+# ---- how the front and rear are divided ----
+_caps = end_caps(front, xsF_body)
+BODY_CAPS = {(0, c) for c in _caps if c < I_LO}
+DOOR_CAPS = {(c, NSF - 1) for c in _caps if c > I_HI}
+if I_RUN is not None and front.arc[-1] - front.arc[I_RUN] < FIT_RECTS[0][0] - 10:
+    DOOR_CAPS = {(I_RUN, NSF - 1)}            # the straight run along the door bottom is one piece
+def front_post(side):
+    def post(T, a, b):
+        T = apply_fixings(T, [ic for ic in POCKETS.get('front_' + side, []) if a < ic < b], front)
+        if (side == 'body' and b == I_HI) or (side == 'door' and a == I_LO):
+            T = door_trim(T, side)
+        return T
+    return post
+def rear_post(T, a, b):
+    return apply_fixings(T, [ic for ic in POCKETS.get('rear', []) if a < ic < b], rear)
+
+# ======================= tyre fitment against the flares =======================
+def fit_report():
+    f = dict(FIT)
+    f['cover_front'] = float(front.xb.max() + FLARE_OUT - FIT['outer_x'])     # + = flare lip outside the tyre
+    f['cover_rear'] = float(XB_R + FLARE_OUT - FIT['outer_x']) if REAR else None
+    f['top_gap_front'] = float(front.P[:, 1].max() - (FRONT_WHEEL[1] + FIT['radius']))   # opening edge over the tyre
+    f['top_gap_rear'] = float(R_EDGE_Z - (REAR_WHEEL[1] + FIT['radius']))
+    f['front_wheel'] = FRONT_WHEEL.tolist(); f['rear_wheel'] = REAR_WHEEL.tolist()
+    f['top_gap_front_stock'] = float(front.P[:, 1].max() - (FRONT_WHEEL[1] + R0))
+    f['top_gap_rear_stock'] = float(R_EDGE_Z - (REAR_WHEEL[1] + R0))
+    return {k: (round(v, 1) if isinstance(v, float) else v) for k, v in f.items()}
+
+# ======================= shapes for the window's 3/4 view =======================
+if MESH_OUT:
+    out_ = {}
+    fF = front
+    pocket_choice('front_body', front, ok_front)(preview_cuts(front, 0, I_HI, 1, BODY_CAPS))
+    pocket_choice('front_door', front, ok_front)(preview_cuts(front, I_LO, NSF - 1, SEGMENTS, DOOR_CAPS))
+    out_['front'] = np.vstack([front_post('body')(fF.build(0, I_HI), 0, I_HI),
+                               front_post('door')(fF.build(I_LO, NSF - 1), I_LO, NSF - 1)]).astype(np.float32)
+    if REAR:
+        fR = rear
+        pocket_choice('rear', rear, legs_ok)(preview_cuts(rear, 0, NSR - 1, R_SEGMENTS))
+        out_['rear'] = rear_post(fR.build(0, NSR - 1), 0, NSR - 1).astype(np.float32)
+    if lip is not None:
+        pocket_choice('lip', lip, lip_ok)(preview_cuts(lip, 0, NSL - 1))
+        out_['lip'] = lip_post(lip.build(0, NSL - 1), 0, NSL - 1).astype(np.float32)
+    np.savez(MESH_OUT, **out_)
+    print('ok'); sys.exit(0)
+
+# ======================= preview data for the UI =======================
+if PROFILE_ONLY:
+    def band(sw, every=4):
+        lo = np.array([p[:,0].min() for p in sw.profs]); hi = np.array([p[:,0].max() for p in sw.profs])
+        o = (sw.P + hi[:,None]*sw.n)[::every]; i = (sw.P + lo[:,None]*sw.n)[::every]
+        return np.vstack([o, i[::-1]]).round(1).tolist()
+    def fixings(sw, cuts, ok, name):
+        if MOUNT == 0:
+            pocket_choice(name, sw, ok)(cuts); ics = POCKETS[name]; s_at, kind = POCKET['s'], 'pocket'
+        else:
+            pocket_choice(name, sw, ok)(cuts); ics = POCKETS[name]; s_at, kind = CLIP_S, 'clip'
+        return [[*np.round(sw.P[i] + s_at*sw.n[i], 1).tolist(), kind] for i in ics]
+    F_ = front_profile.shape
+    fx = fixings(front, preview_cuts(front, 0, I_HI, 1, BODY_CAPS), ok_front, 'front_body') + \
+         fixings(front, preview_cuts(front, I_LO, NSF - 1, SEGMENTS, DOOR_CAPS), ok_front, 'front_door')
+    data = {'front_profile': fprof.round(2).tolist(), 'front_band': band(front),
+            'front_wheel': FRONT_WHEEL.tolist(), 'mount': MOUNT,
+            'foot': [*front_profile.foot, THK, CLIP_S], 'lip_bottom': front_profile.lip_bottom,
+            'shape': {k: np.round(F_[k], 2).tolist() for k in ('B', 'C1', 'C2', 'T', 'lip', 'Cc')},
+            'pocket': pocket_section(), 'leg_angle': R_LEG_ANGLE,
+            'door': {'z': DOOR_Z, 'gap': DOOR_GAP, 'cut': door_cut_line(),
+                     'lines': [[[DOOR_FRONT_Y, 1100], [DOOR_FRONT_Y, DOOR_BOTTOM_Z], [-1130, DOOR_BOTTOM_Z]],
+                               [[Y_SHUT, DOOR_Z], [DOOR_REAR_Y, DOOR_Z], [DOOR_REAR_Y, 1100]]]},
+            'fixings': fx, 'fit': fit_report(), 'seam': {'y': DOOR_FRONT_Y, 'gap': SEAM_GAP, 'out': SEAM_OUT}}
+    if REAR:
+        data.update({'rear_profile': (fp(1.0, S_B_TOP) if S_B_TOP < S_B - 0.5 else fprof).round(2).tolist(), 'rear_band': band(rear),
+                     'rear_wheel': REAR_WHEEL.tolist(), 'rear_r': REAR_R, 'flat_side_z': FLAT_SIDE_Z,
+                     'rear_top': R_TOP, 'rear_edge_z': ZU, 'notch_z': NOTCH_Z, 'tyre_x': TYRE_X_R,
+                     'tyre_top': REAR_WHEEL[1] + REAR_R, 'sill_x': SILL_X, 'xb_r': XB_R})
+        data['fixings'] += fixings(rear, preview_cuts(rear, 0, NSR - 1, R_SEGMENTS), legs_ok, 'rear')
+    print(json.dumps(data)); sys.exit(0)
+
+# ======================= build everything =======================
+def write_stl(path, T, name):
+    with open(path, 'wb') as f:
+        f.write(name.encode()[:80].ljust(80, b' ')); f.write(struct.pack('<I', len(T)))
+        for t in T:
+            nrm = np.cross(t[1]-t[0], t[2]-t[0]); l = np.linalg.norm(nrm); nrm = nrm/l if l else nrm
+            f.write(struct.pack('<12fH', *nrm, *t[0], *t[1], *t[2], 0))
+def mirror(T): T = T.copy(); T[...,0] *= -1; return T[:, [0,2,1]]
+
+WHEELS = [('FRONT_LEFT', WHEEL_FL), ('FRONT_RIGHT', WHEEL_FR), ('REAR_LEFT', WHEEL_RL), ('REAR_RIGHT', WHEEL_RR)]
+want = [w for w, on in WHEELS if on]
+want_lip = bool(FRONT_LIP and WHEEL_LIP)
+if not want and not want_lip: sys.exit('Nothing selected to make')
+want_front = any(w.startswith('FRONT') for w in want)
+want_rear = any(w.startswith('REAR') for w in want) and REAR
+mat = ['PETG HF', 'ASA'][int(MATERIAL)]
+print(f'Printer: Bambu Lab {PR_["name"]} - pieces must fit {FIT_RECTS[0][0]:.0f} x {FIT_RECTS[0][1]:.0f} mm '
+      f'(plate less brim room). Material: {mat}')
+def sup_text(info):
+    return 'no supports' if info['support'] < 50 else f'tree supports inside the open underside (~{info["support"]/100:.0f} cm2 of overhang)'
+
+per_wheel = {}
+if want_front:
+    pb, cb = split_run(front, 0, I_HI, 'Front flare (cab part)', pocket_choice('front_body', front, ok_front),
+                       caps=BODY_CAPS, post=front_post('body'))
+    pd, cd = split_run(front, I_LO, NSF - 1, 'Front flare (door part)', pocket_choice('front_door', front, ok_front),
+                       n_min=SEGMENTS, caps=DOOR_CAPS, post=front_post('door'))
+    n_pk = len(POCKETS.get('front_body', [])) + len(POCKETS.get('front_door', []))
+    pieces = [(P, info, 'cab') for P, info in pb] + [(P, info, 'door') for P, info in pd]
+    print(f'FRONT: {len(pieces)} pieces per side, split at the door line ({len(pb)} on the cab, {len(pd)} on the door); ' +
+          (f'{n_pk} clip holes per side in the mounting foot ({HOLE_D:g} mm push-in trim clips) + tape' if n_pk and MOUNT == 1 else
+           f'{n_pk} bolt pockets per side ({HOLE_D:g} mm holes, washer seats)' if n_pk else 'no fixings (tape only)'))
+    for i, (P, info, where) in enumerate(pieces):
+        print(f'  piece {i+1} ({where}): {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}')
+    for side in ('RIGHT', 'LEFT'):
+        if f'FRONT_{side}' in want:
+            items = [(f'Front {side.lower()} piece {i+1} of {len(pieces)} ({where})', P if side == 'RIGHT' else mirror_piece(P))
+                     for i, (P, _, where) in enumerate(pieces)]
+            per_wheel[f'FRONT_{side}'] = items
+if want_rear:
+    pieces, cr = split_run(rear, 0, NSR - 1, 'Rear flare', pocket_choice('rear', rear, legs_ok),
+                           n_min=R_SEGMENTS, post=rear_post)
+    n_pk = len(POCKETS.get('rear', []))
+    print(f'REAR: {len(pieces)} pieces per side, same profile as the front on the legs; along the top its edge sits on the metal edge ({ZU:.0f} mm) with a steeper face, '
+          f'top at {R_TOP:.0f} mm (folded-flat bed side underside {FLAT_SIDE_Z:.0f}); ' +
+          (f'{n_pk} clip holes per side in the mounting foot + tape' if n_pk and MOUNT == 1 else
+           f'{n_pk} bolt pockets per side' if n_pk else 'no fixings (tape only)'))
+    for i, (P, info) in enumerate(pieces):
+        print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}')
+    for side in ('RIGHT', 'LEFT'):
+        if f'REAR_{side}' in want:
+            items = [(f'Rear {side.lower()} piece {i+1} of {len(pieces)}', P if side == 'RIGHT' else mirror_piece(P))
+                     for i, (P, _) in enumerate(pieces)]
+            per_wheel[f'REAR_{side}'] = items
+_fr = fit_report()
+print(f"TYRES: {TYRE_W:.0f}/{TYRE_AR:.0f}R{RIM_D:g} on {RIM_D:g} x {RIM_W:g} ET{RIM_ET:+.0f}" +
+      (f" + {SPACER:g} mm spacers" if SPACER else "") + f": {_fr['dia']:.0f} mm tall, outer sidewall "
+      f"{_fr['outer_x'] - 685:+.0f} mm vs stock; flares cover it by {_fr['cover_front']:+.0f} mm (front)" +
+      (f", {_fr['cover_rear']:+.0f} mm (rear)" if REAR else ""))
+if min(c for c in (_fr['cover_front'], _fr['cover_rear']) if c is not None) < 0:
+    print("  note: the tyres stick out past the flares - make the flares stand out further")
+if want_lip:
+    pl, cl = split_run(lip, 0, NSL - 1, 'Bumper lip', pocket_choice('lip', lip, lip_ok), post=lip_post)
+    n_pk = len(POCKETS.get('lip', []))
+    print(f'BUMPER LIP: {len(pl)} pieces per half, from the middle of the front round the corner, '
+          f'meeting the flare at the door seam ({SEAM_GAP:g} mm gap, {SEAM_OUT:.0f} mm proud at the seam); ' +
+          (f'{n_pk} clip holes per half in the mounting foot + tape' if n_pk and MOUNT == 1 else
+           f'{n_pk} bolt pockets per half' if n_pk else 'no fixings (tape only)'))
+    for i, (P, info) in enumerate(pl):
+        print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}')
+    per_wheel['FRONT_LIP'] = ([(f'Bumper lip right piece {i+1} of {len(pl)}', P) for i, (P, _) in enumerate(pl)] +
+                              [(f'Bumper lip left piece {i+1} of {len(pl)}', mirror_piece(P)) for i, (P, _) in enumerate(pl)])
+
+# ======================= plate layout =======================
+import subprocess, shutil, tempfile, zipfile, uuid, datetime
+from PIL import Image, ImageDraw
+RES = 2.0          # layout grid (mm)
+GAP = 8.0          # clear space between parts (brim + gap); half of it is also kept from the plate edge
+BW, BD = PR_['bed']
+def usable_grid():
+    W, H = int(np.ceil(BW/RES)), int(np.ceil(BD/RES))
+    free = np.zeros((H, W), bool)                     # rows = y, cols = x
+    x0, y0, x1, y1 = PR_['usable']
+    free[int(np.ceil(y0/RES)):int(y1//RES), int(np.ceil(x0/RES)):int(x1//RES)] = True
+    for (a, b, c, d) in PR_.get('no_go', []):
+        free[int(b//RES):int(np.ceil(d/RES)), int(a//RES):int(np.ceil(c/RES))] = False
+    out = free
+    return out
+def footprint(T):
+    """Raster of the part's footprint (cells it covers when viewed from above)."""
+    V = T.reshape(-1,3)
+    W, H = int(np.ceil(V[:,0].max()/RES)) + 2, int(np.ceil(V[:,1].max()/RES)) + 2
+    img = Image.new('1', (W, H), 0); dr = ImageDraw.Draw(img)
+    for t in T[:, :, :2] / RES:
+        dr.polygon([tuple(p) for p in t], fill=1)
+    return np.array(img, bool)
+def dilate(m, k):
+    out = np.zeros((m.shape[0] + 2*k, m.shape[1] + 2*k), bool)
+    for dy in range(2*k + 1):
+        for dx in range(2*k + 1):
+            out[dy:dy+m.shape[0], dx:dx+m.shape[1]] |= m
+    return out
+def rotz(T, quarter):
+    c, s_ = [(1, 0), (0, 1), (-1, 0), (0, -1)][quarter]
+    V = T.reshape(-1,3) @ np.array([[c, s_, 0], [-s_, c, 0], [0, 0, 1]])
+    V -= V.min(0); return V.reshape(-1,3,3)
+def overlap_counts(occ, mask):
+    """For every placement offset, how many cells of mask land on occupied cells (FFT correlation)."""
+    H, W = occ.shape; h, w = mask.shape
+    if h > H or w > W: return None
+    F = np.fft.rfft2(occ.astype(float), s=(H + h, W + w))
+    G = np.fft.rfft2(mask[::-1, ::-1].astype(float), s=(H + h, W + w))
+    c = np.fft.irfft2(F * G, s=(H + h, W + w))
+    return c[h-1:H, w-1:W]                            # valid offsets only
+def pack(items):
+    """Greedy bottom-left packing of parts onto as many plates as needed. Returns [(plate, name, T, x, y)]."""
+    base = usable_grid()
+    k = int(np.ceil(GAP/RES/2))
+    plates, placed = [], []
+    order = sorted(items, key=lambda it: -footprint(it[1]).sum())
+    for name, T in order:
+        done = False
+        for pi in range(len(plates) + 1):
+            fresh = pi == len(plates)
+            if fresh: plates.append(~base.copy())                   # True = blocked
+            occ = plates[pi]
+            best = None
+            for q in range(4):
+                Tq = rotz(T, q); fm = dilate(footprint(Tq), k)
+                cnt = overlap_counts(occ, fm)
+                if cnt is None: continue
+                ok = np.argwhere(cnt < 0.5)
+                if len(ok) == 0: continue
+                sc = ok[:, 0] * 1000 + ok[:, 1]                    # lowest row first, then leftmost
+                i = int(np.argmin(sc)); oy, ox = ok[i]
+                if best is None or sc[i] < best[0]: best = (sc[i], q, oy, ox, fm, Tq)
+            if best:
+                _, q, oy, ox, fm, Tq = best
+                occ[oy:oy+fm.shape[0], ox:ox+fm.shape[1]] |= fm
+                placed.append((pi, name, Tq, (ox + k)*RES, (oy + k)*RES)); done = True; break
+            if fresh:
+                plates.pop(); break                                   # does not fit even on an empty plate
+        if not done: sys.exit(f'{name} does not fit on the {PR_["name"]} plate')
+    return placed, len(plates)
+
+# ======================= 3MF per wheel =======================
+MFDIR = os.path.join(OUT, '3mf')
+os.makedirs(MFDIR, exist_ok=True)
+# only the 3MF files are written; clear out loose STLs that older versions left behind
+for d_ in ('print_pieces', 'print_segments'):
+    if os.path.isdir(os.path.join(OUT, d_)): shutil.rmtree(os.path.join(OUT, d_), ignore_errors=True)
+for p in glob.glob(os.path.join(OUT, 'acty_*_flare_*_full.stl')) + glob.glob(os.path.join(MFDIR, '*.3mf')): os.remove(p)   # fresh set each build
+EXE = next((e for e in (os.path.join(BBL, 'bambu-studio.exe'), os.path.join(BBL, 'MacOS', 'BambuStudio'),
+                        os.path.join(BBL, 'bin', 'bambu-studio'), os.path.join(BBL, 'bambu-studio')) if os.path.exists(e)),
+           os.path.join(BBL, 'bambu-studio.exe'))
+presets = PRINTERS[1] if PR_.get('label_presets') == 'H2C' else PR_
+if PR_.get('label_presets') == 'H2C':
+    print('  note: this Bambu Studio has no H3C profile yet, so the 3MF opens with H2C settings '
+          '(same plate). Switch the printer to H3C after opening, or update Bambu Studio first.')
+work = tempfile.mkdtemp(prefix='acty_flare_')
+settings_cfg = None
+if os.path.exists(EXE) and have('machine', presets['machine']):
+    # let Bambu Studio resolve the full printer / filament / print settings once, from a tiny test cube
+    proc = {"type": "process", "name": f"Acty flare {presets['name']}", "from": "User",
+            "inherits": presets['process'], "compatible_printers": [presets['machine']],
+            "enable_support": "1", "support_type": "tree(auto)", "support_on_build_plate_only": "1",
+            "wall_loops": "4", "sparse_infill_density": "25%", "sparse_infill_pattern": "gyroid",
+            "brim_type": "auto_brim"}
+    proc_path = os.path.join(work, 'process.json'); json.dump(proc, open(proc_path, 'w'))
+    cube = np.array([[[0,0,0],[10,10,0],[10,0,0]],[[0,0,0],[0,10,0],[10,10,0]],[[0,0,10],[10,0,10],[10,10,10]],
+                     [[0,0,10],[10,10,10],[0,10,10]],[[0,0,0],[10,0,0],[10,0,10]],[[0,0,0],[10,0,10],[0,0,10]],
+                     [[0,10,0],[10,10,10],[10,10,0]],[[0,10,0],[0,10,10],[10,10,10]],[[0,0,0],[0,0,10],[0,10,10]],
+                     [[0,0,0],[0,10,10],[0,10,0]],[[10,0,0],[10,10,0],[10,10,10]],[[10,0,0],[10,10,10],[10,0,10]]], float)
+    write_stl(os.path.join(work, 'cube.stl'), cube, 'cube')
+    # Bambu Studio's command line does not follow a profile's whole parent chain (it falls back to a
+    # 200 x 200 bed), so merge each preset with all of its parents here and hand over complete files.
+    def resolved(kind, name, _seen=None):
+        path = os.path.join(PROFILES, kind, name + '.json')
+        d = json.load(open(path, encoding='utf-8'))
+        parent = d.get('inherits')
+        base_ = resolved(kind, parent) if parent else {}
+        base_.update(d); return base_
+    def flat(kind, name, extra=None):
+        d = resolved(kind, name); d.update(extra or {}); d['inherits'] = ''; d['name'] = name
+        d['from'] = 'system'; d['instantiation'] = 'true'
+        out_ = os.path.join(work, f'{kind}.json'); json.dump(d, open(out_, 'w', encoding='utf-8')); return out_
+    m = flat('machine', presets['machine'])
+    proc_d = resolved('process', presets['process']); proc_d.update({k: v for k, v in proc.items() if k not in ('inherits',)})
+    proc_d['inherits'] = ''; proc_d['compatible_printers'] = [presets['machine']]
+    json.dump(proc_d, open(proc_path, 'w', encoding='utf-8'))
+    fl = flat('filament', presets['fil'][int(MATERIAL)])
+    subprocess.run([EXE, '--load-settings', f'{m};{proc_path}', '--load-filaments', fl, '--export-3mf', 'settings.3mf',
+                    '--outputdir', work, os.path.join(work, 'cube.stl')],
+                   capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    try:
+        with zipfile.ZipFile(os.path.join(work, 'settings.3mf')) as z:
+            _cfg = json.loads(z.read('Metadata/project_settings.config'))
+            _cfg['curr_bed_type'] = 'Textured PEI Plate'      # suits both PETG and ASA
+            settings_cfg = json.dumps(_cfg, indent=4)
+            client = z.read('Metadata/slice_info.config')
+            app = [l for l in z.read('3D/3dmodel.model').decode().splitlines() if 'name="Application"' in l][0].strip()
+    except Exception:
+        settings_cfg = None
+if settings_cfg is None:
+    print('  note: Bambu Studio not found or could not make settings - the 3MFs hold the parts only '
+          '(choose printer + filament after opening).')
+
+def plate_origin(i, n):
+    cols = int(round(np.sqrt(n))); cols = cols + 1 if np.sqrt(n) > cols else cols
+    cols = max(cols, 1)
+    return (i % cols) * BW * 1.2, -(i // cols) * BD * 1.2
+def mesh_xml(T):
+    V = T.reshape(-1,3); uniq, inv = np.unique(V.round(4), axis=0, return_inverse=True)
+    vs = '\n'.join(f'     <vertex x="{a:.4f}" y="{b:.4f}" z="{c:.4f}"/>' for a, b, c in uniq)
+    ts = '\n'.join(f'     <triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in inv.reshape(-1,3))
+    return vs, ts, len(T)
+def write_bambu_3mf(path, placed, nplates):
+    NS_ = ('xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+           'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" '
+           'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p"')
+    today = datetime.date.today().isoformat()
+    res, build, rels, objcfg, cut = [], [], [], [], []
+    plates = {i: [] for i in range(nplates)}
+    files = {}
+    for k, (pi, name, T, x, y) in enumerate(placed, 1):
+        V = T.reshape(-1,3); c = (V.min(0) + V.max(0)) / 2; c[2] = 0
+        local = (T - c)
+        vs, ts, nf = mesh_xml(local)
+        sub, oid = 2*k - 1, 2*k
+        files[f'3D/Objects/object_{k}.model'] = (
+            f'<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" {NS_}>\n'
+            f' <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n'
+            f'  <object id="{sub}" p:UUID="{uuid.uuid4()}" type="model">\n   <mesh>\n    <vertices>\n{vs}\n    </vertices>\n'
+            f'    <triangles>\n{ts}\n    </triangles>\n   </mesh>\n  </object>\n </resources>\n <build/>\n</model>\n')
+        res.append(f'  <object id="{oid}" p:UUID="{uuid.uuid4()}" type="model">\n   <components>\n'
+                   f'    <component p:path="/3D/Objects/object_{k}.model" objectid="{sub}" p:UUID="{uuid.uuid4()}" '
+                   f'transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n   </components>\n  </object>')
+        ox, oy = plate_origin(pi, nplates)
+        tx, ty = ox + x + c[0], oy + y + c[1]
+        build.append(f'  <item objectid="{oid}" p:UUID="{uuid.uuid4()}" transform="1 0 0 0 1 0 0 0 1 {tx:.4f} {ty:.4f} 0" printable="1"/>')
+        rels.append(f' <Relationship Target="/3D/Objects/object_{k}.model" Id="rel-{k}" '
+                    f'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>')
+        objcfg.append(f'  <object id="{oid}">\n    <metadata key="name" value="{name}"/>\n    <metadata key="extruder" value="1"/>\n'
+                      f'    <metadata face_count="{nf}"/>\n    <part id="{sub}" subtype="normal_part">\n'
+                      f'      <metadata key="name" value="{name}"/>\n'
+                      f'      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
+                      f'      <mesh_stat face_count="{nf}" edges_fixed="0" degenerate_facets="0" facets_removed="0" '
+                      f'facets_reversed="0" backwards_edges="0"/>\n    </part>\n  </object>')
+        cut.append(f' <object id="{oid}">\n  <cut_id id="0" check_sum="1" connectors_cnt="0"/>\n </object>')
+        plates[pi].append((oid, 100 + k))
+    model = (f'<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" {NS_}>\n'
+             f' {app if settings_cfg else "<metadata name=\"Application\">BambuStudio-02.08.00.00</metadata>"}\n'
+             f' <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
+             f' <metadata name="CreationDate">{today}</metadata>\n <metadata name="ModificationDate">{today}</metadata>\n'
+             f' <metadata name="Title">{os.path.splitext(os.path.basename(path))[0]}</metadata>\n'
+             f' <resources>\n' + '\n'.join(res) + f'\n </resources>\n <build p:UUID="{uuid.uuid4()}">\n' +
+             '\n'.join(build) + '\n </build>\n</model>\n')
+    plate_xml = []
+    for pi in range(nplates):
+        inst = ''.join(f'    <model_instance>\n      <metadata key="object_id" value="{o}"/>\n'
+                       f'      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="{ident}"/>\n'
+                       f'    </model_instance>\n' for o, ident in plates[pi])
+        plate_xml.append(f'  <plate>\n    <metadata key="plater_id" value="{pi+1}"/>\n    <metadata key="plater_name" value=""/>\n'
+                         f'    <metadata key="locked" value="false"/>\n    <metadata key="filament_map_mode" value="Auto For Flush"/>\n'
+                         f'    <metadata key="filament_maps" value="1"/>\n    <metadata key="filament_volume_maps" value="0"/>\n'
+                         f'{inst}  </plate>')
+    cfg = ('<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + '\n'.join(objcfg) + '\n' + '\n'.join(plate_xml) +
+           '\n  <assemble>\n  </assemble>\n</config>\n')
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n <Default Extension="png" ContentType="image/png"/>\n <Default Extension="gcode" ContentType="text/x.gcode"/>\n</Types>\n')
+        z.writestr('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n</Relationships>\n')
+        z.writestr('3D/3dmodel.model', model)
+        z.writestr('3D/_rels/3dmodel.model.rels', '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n' + '\n'.join(rels) + '\n</Relationships>\n')
+        for fn, txt in files.items(): z.writestr(fn, txt)
+        z.writestr('Metadata/model_settings.config', cfg)
+        z.writestr('Metadata/cut_information.xml', '<?xml version="1.0" encoding="utf-8"?>\n<objects>\n' + '\n'.join(cut) + '\n</objects>\n')
+        if settings_cfg:
+            z.writestr('Metadata/project_settings.config', settings_cfg)
+            z.writestr('Metadata/slice_info.config', client)
+        z.writestr('Metadata/filament_sequence.json', json.dumps({f'plate_{i+1}': {"nozzle_sequence": [], "optimal_assignment": [], "sequence": []} for i in range(nplates)}))
+
+for wheel, items in per_wheel.items():
+    placed, nplates = pack(items)
+    out3 = os.path.join(MFDIR, f'Acty_{wheel}_{PR_["name"]}.3mf')
+    write_bambu_3mf(out3, placed, nplates)
+    print(f'{wheel}: {len(items)} parts on {nplates} plate(s) -> 3mf\\{os.path.basename(out3)}')
+if os.environ.get('ACTY_KEEP'): print('work folder', work)
+else: shutil.rmtree(work, ignore_errors=True)
+print('Done.')

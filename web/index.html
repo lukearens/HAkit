@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acty Flare Studio</title>
+  <meta name="description" content="Design 3D-printable fender flares and a bumper lip for the Honda Acty HA3/HA4, then export print-ready Bambu Studio 3MF files.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {"imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }}
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 22c0-7.7 5.4-13 12-13s12 5.3 12 13" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M9.5 22c0-4.4 2.9-7.5 6.5-7.5s6.5 3.1 6.5 7.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity=".55"/></svg>
+      <div>
+        <div class="brand-name">Acty Flare Studio</div>
+        <div class="brand-sub">Honda Acty HA3 / HA4 · flares &amp; bumper lip</div>
+      </div>
+    </div>
+    <div class="status" id="status"><span class="dot"></span><span class="status-text">Starting…</span></div>
+    <div class="top-actions">
+      <button class="btn ghost" id="btn-files" title="Show the 3MF files you have made">
+        <svg viewBox="0 0 24 24"><path d="M4 6.5A1.5 1.5 0 0 1 5.5 5h4l2 2h7A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/></svg>
+        <span>Files</span>
+      </button>
+      <button class="btn primary" id="btn-generate">
+        <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4.5 19.5h15"/></svg>
+        <span>Make print files</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div id="groups"></div>
+      <div class="sidebar-foot">
+        <button class="btn small ghost" id="btn-import" title="Load settings from a .json file">Import</button>
+        <button class="btn small ghost" id="btn-export" title="Save these settings to share them">Export</button>
+        <button class="btn small ghost" id="btn-reset" title="Back to the default design">Reset</button>
+        <input type="file" id="file-import" accept="application/json,.json" hidden>
+      </div>
+    </aside>
+
+    <section class="stage" id="stage">
+      <canvas id="view"></canvas>
+      <div class="loading" id="loading">
+        <div class="spinner"></div>
+        <div class="loading-text">Loading the truck…</div>
+      </div>
+
+      <div class="overlay top-left">
+        <div class="seg" id="views">
+          <button data-view="front34" class="on" title="3/4 from the front (1)">3/4 front</button>
+          <button data-view="side" title="Right-hand side (2)">Side</button>
+          <button data-view="front" title="Straight on from the front (3)">Front</button>
+          <button data-view="rear34" title="3/4 from the back (4)">3/4 rear</button>
+          <button data-view="wheel" title="Close up on the front wheel (5)">Wheel</button>
+        </div>
+      </div>
+
+      <div class="overlay top-right">
+        <div class="swatches" title="Truck colour">
+          <span class="sw-label">Truck</span>
+          <button class="sw" data-paint="#eceae4" style="--c:#eceae4" title="White"></button>
+          <button class="sw" data-paint="#a9adb3" style="--c:#a9adb3" title="Silver"></button>
+          <button class="sw" data-paint="#3a6ea5" style="--c:#3a6ea5" title="Blue"></button>
+          <button class="sw" data-paint="#7a8a5a" style="--c:#7a8a5a" title="Olive"></button>
+          <button class="sw" data-paint="#2b2d31" style="--c:#2b2d31" title="Black"></button>
+        </div>
+        <div class="swatches" title="Flare finish">
+          <span class="sw-label">Flares</span>
+          <button class="sw" data-finish="satin" style="--c:#1d1f22" title="Satin black"></button>
+          <button class="sw" data-finish="raw" style="--c:#e0a46c" title="Raw print (tan)"></button>
+          <button class="sw" data-finish="grey" style="--c:#6d7178" title="Primer grey"></button>
+          <button class="sw" data-finish="paint" style="--c:linear-gradient(135deg,#eceae4 50%,#a9adb3 50%)" title="Body colour"></button>
+        </div>
+        <button class="icon-btn" id="btn-shot" title="Save this view as a picture">
+          <svg viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        </button>
+      </div>
+
+      <div class="card section-card" id="section-card">
+        <div class="card-head">
+          <div class="tabs" id="section-tabs">
+            <button data-sec="main" class="on">Cross-section</button>
+            <button data-sec="rear">Rear top run</button>
+          </div>
+          <button class="icon-btn small" id="btn-section-size" title="Bigger / smaller">
+            <svg viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>
+          </button>
+        </div>
+        <svg id="section" class="section-svg"></svg>
+        <div class="section-hint" id="section-hint">Drag the handles to shape the face</div>
+      </div>
+
+      <div class="toast" id="toast" hidden></div>
+    </section>
+
+    <aside class="drawer" id="drawer" aria-hidden="true">
+      <div class="drawer-head">
+        <div>
+          <div class="drawer-title">Print files</div>
+          <div class="drawer-sub" id="drawer-sub">Bambu Studio 3MF, one per flare, pieces laid out on plates</div>
+        </div>
+        <button class="icon-btn" id="btn-close-drawer" title="Close">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <div class="make-box" id="make-box">
+          <div class="make-summary" id="make-summary"></div>
+          <div class="progress" id="progress" hidden><div class="bar"></div></div>
+          <div class="make-row">
+            <button class="btn primary wide" id="btn-make">Make the 3MF files</button>
+            <button class="btn ghost" id="btn-cancel" hidden>Stop</button>
+          </div>
+        </div>
+        <div class="log" id="log" hidden></div>
+        <div class="files-head">
+          <span>Your files</span>
+          <button class="btn small ghost" id="btn-folder">Show folder</button>
+        </div>
+        <div class="files" id="files"></div>
+        <div class="tips">
+          <b>Printing tips</b>
+          <ul>
+            <li>Each piece is already turned to its best side with tree supports inside the open underside.</li>
+            <li>PETG HF prints easily; ASA lasts best in the sun.</li>
+            <li>Push the trim clips into the mounting foot, put tape along the foot, then press on over holes drilled in the body.</li>
+          </ul>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

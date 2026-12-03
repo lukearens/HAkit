@@ -1,0 +1,475 @@
+"""Acty Flare Studio - local web app for designing Honda Acty HA3/HA4 fender flares and a front bumper lip,
+and turning them into print-ready Bambu Studio 3MF files.
+
+    python app.py            start it and open it in your browser
+    python app.py --no-open  start it without opening a browser
+    python app.py --port N   use another port (default 8765, or the next free one)
+
+Everything runs on your own computer: the page talks only to this little server, which runs the generator
+(source/make_flare.py) and writes the 3MF files into the 3mf folder.
+"""
+import json, os, socket, struct, subprocess, sys, tempfile, threading, time, uuid, webbrowser, base64, re
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse, unquote
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, 'source')
+WEB = os.path.join(HERE, 'web')
+OUT_DIR = os.path.join(HERE, '3mf')
+DOCS = os.path.join(HERE, 'docs')
+SCRIPT = os.path.join(SRC, 'make_flare.py')
+SAVED = os.path.join(SRC, 'settings.json')
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+VERSION = '1.0.0'
+
+try:
+    import numpy as np
+except ImportError:
+    sys.exit('numpy is missing - run:  python -m pip install -r requirements.txt')
+
+# ---------------------------------------------------------------------------------------------------------
+# The controls shown in the app. One list, used for the sidebar, the defaults and the range checks.
+# kind: slider (min, max, step), choice (options), toggle
+# ---------------------------------------------------------------------------------------------------------
+GROUPS = [
+    {'id': 'profile', 'title': 'Profile', 'icon': 'profile', 'note': 'Shared by the front flares, rear flares and bumper lip. '
+     'Drag the handles in the cross-section to shape the face.', 'controls': [
+        dict(name='FLARE_OUT', label='Stands out', unit='mm', kind='slider', default=45.0, min=20, max=100, step=1,
+             help='How far the flares and lip stand off the body.'),
+        dict(name='FACE_ANGLE', label='Face angle', unit='°', kind='slider', default=35.0, min=15, max=70, step=1,
+             help='Slope of the outer face, measured out from the body side.'),
+        dict(name='FACE_C1', label='Curve near body', unit='mm', kind='slider', default=0.0, min=-20, max=30, step=0.5,
+             help='How the face bows near the body: + fuller, - dished.'),
+        dict(name='FACE_C2', label='Curve near lip', unit='mm', kind='slider', default=0.0, min=-20, max=30, step=0.5,
+             help='How the face bows near the lip: + fuller, - dished.'),
+        dict(name='REACH_IN', label='Lip overhang', unit='mm', kind='slider', default=10.0, min=5, max=30, step=1,
+             help='How far the rounded lip hangs past the edge of the body (into the wheel opening, or below the bumper).'),
+        dict(name='THK', label='Wall thickness', unit='mm', kind='slider', default=3.0, min=2, max=6, step=0.5,
+             help='Plastic thickness of the shell.'),
+    ]},
+    {'id': 'ends', 'title': 'Ends', 'icon': 'ends', 'controls': [
+        dict(name='TAPER_LEN', label='Taper length', unit='mm', kind='slider', default=70.0, min=0, max=150, step=5,
+             help='How far each end takes to fade down into the body (0 = square ends).'),
+        dict(name='TAPER_SMOOTH', label='Taper smoothness', unit='', kind='slider', default=50.0, min=0, max=100, step=5,
+             help='0 = straight ramp, 50 = smooth, 100 = extra gentle.'),
+        dict(name='END_ABOVE_EDGE', label='Rear ends above body edge', unit='mm', kind='slider', default=0.0, min=0, max=80, step=1,
+             help='Where the back end of each front flare and the rear legs stop, above the bottom edge of the body.'),
+    ]},
+    {'id': 'lip', 'title': 'Bumper lip', 'icon': 'lip', 'note': 'A lower lip along the front bumper with the same profile. '
+     'The front flares turn forward along the bottom of the door to meet it.', 'controls': [
+        dict(name='FRONT_LIP', label='Bumper lip', kind='toggle', default=1,
+             help='Add the bumper lip and run the front flares along the bottom of the door.'),
+        dict(name='SEAM_GAP', label='Seam gap', unit='mm', kind='slider', default=3.0, min=1.5, max=8, step=0.5,
+             help="The lip and the flare meet on the door's front shut line with this gap, like the panel gaps on the truck."),
+        dict(name='SEAM_OUT', label='Stand-out at the seam', unit='mm', kind='slider', default=18.0, min=12, max=45, step=1,
+             help='The door is hinged at the seam, so the front end of its piece swings forward a little as it opens. '
+                  'Both parts ease down to this size where they meet; behind the seam the lip is relieved (hidden) for the swing.'),
+        dict(name='SEAM_BLEND', label='Seam blend length', unit='mm', kind='slider', default=90.0, min=40, max=200, step=5,
+             help='How long each part takes to ease from the full profile down to the seam size.'),
+        dict(name='F_CORNER', label='Door corner radius', unit='mm', kind='slider', default=60.0, min=40, max=120, step=1,
+             help='Roundness where the front flare turns forward along the bottom of the door.'),
+    ]},
+    {'id': 'wheels', 'title': 'Wheels & tyres', 'icon': 'wheel', 'note': 'Stock is 145R12 on 12 x 3.5 ET40. '
+     'Shown on the truck and checked against the flares; the rear flare keeps clear of the tyre.', 'controls': [
+        dict(name='TYRE_W', label='Tyre width', unit='mm', kind='slider', default=145.0, min=125, max=235, step=5,
+             help='Section width - the 145 in 145/80R12.'),
+        dict(name='TYRE_AR', label='Aspect ratio', unit='%', kind='slider', default=80.0, min=40, max=95, step=5,
+             help='Sidewall height as % of width - the 80 in 145/80R12 (an "R12" truck tyre with no ratio is ~80).'),
+        dict(name='RIM_D', label='Wheel diameter', unit='in', kind='slider', default=12.0, min=12, max=17, step=1,
+             help='Rim size - the 12 in 145/80R12.'),
+        dict(name='RIM_W', label='Wheel width', unit='in', kind='slider', default=3.5, min=3.5, max=8, step=0.5,
+             help='Rim width (the 3.5 in 12 x 3.5J). Wider rims spread the tyre ~0.4 in per inch.'),
+        dict(name='RIM_ET', label='Offset (ET)', unit='mm', kind='slider', default=40.0, min=-30, max=50, step=1,
+             help='Lower offset puts the wheel further out. Stock is +40.'),
+        dict(name='SPACER', label='Wheel spacers', unit='mm', kind='slider', default=0.0, min=0, max=50, step=1,
+             help='Spacer thickness per wheel - pushes the wheel out by this much.'),
+    ]},
+    {'id': 'rear', 'title': 'Rear flares', 'icon': 'rear', 'controls': [
+        dict(name='REAR', label='Rear flares', kind='toggle', default=1, help='Make the rear flares too.'),
+        dict(name='R_FOLD_CLEAR', label='Gap under folded-flat side', unit='mm', kind='slider', default=8.0, min=3, max=25, step=1,
+             help='Clearance below a bed side folded out flat. Along the top the face gets steeper to stay under it.'),
+        dict(name='R_LEG_ANGLE', label='Leg angle', unit='°', kind='slider', default=24.0, min=0, max=40, step=1,
+             help='Lean of the legs from vertical. 24 follows the panel edges beside the wheel.'),
+        dict(name='R_CORNER', label='Corner radius', unit='mm', kind='slider', default=60.0, min=20, max=100, step=1,
+             help='Roundness where the top meets the legs.'),
+    ]},
+    {'id': 'mount', 'title': 'Mounting', 'icon': 'mount', 'controls': [
+        dict(name='MOUNT', label='Style', kind='choice', default=1,
+             options=[{'value': 1, 'label': 'Hidden clips'}, {'value': 0, 'label': 'Bolt pockets'}],
+             help='Hidden: a mounting foot on the body with push-in trim clips + tape (OE style). '
+                  'Bolt pockets: recessed pockets with washer seats.'),
+        dict(name='HOLES_PER_SEG', label='Fixings per piece', unit='', kind='slider', default=2, min=0, max=4, step=1,
+             help='Clips or bolts per printed piece (0 = tape only).'),
+        dict(name='HOLE_D', label='Hole size', unit='mm', kind='slider', default=6.5, min=3, max=12, step=0.5,
+             help='6.5 suits common push-in trim clips and M6 bolts.'),
+    ]},
+    {'id': 'print', 'title': 'Print', 'icon': 'print', 'controls': [
+        dict(name='PRINTER', label='Printer', kind='choice', default=0,
+             options=[{'value': 0, 'label': 'P2S'}, {'value': 1, 'label': 'H2C'}, {'value': 2, 'label': 'H3C'}],
+             help="Pieces are split and laid out to fit this printer's plate (Bambu Lab)."),
+        dict(name='MATERIAL', label='Filament', kind='choice', default=0,
+             options=[{'value': 0, 'label': 'PETG HF'}, {'value': 1, 'label': 'ASA'}],
+             help='Print settings are filled in for this filament. ASA handles sun and heat best.'),
+        dict(name='WHEEL_FL', label='Front left', kind='toggle', default=1, help='Make the 3MF for this flare.'),
+        dict(name='WHEEL_FR', label='Front right', kind='toggle', default=1, help='Make the 3MF for this flare.'),
+        dict(name='WHEEL_RL', label='Rear left', kind='toggle', default=1, help='Make the 3MF for this flare.'),
+        dict(name='WHEEL_RR', label='Rear right', kind='toggle', default=1, help='Make the 3MF for this flare.'),
+        dict(name='WHEEL_LIP', label='Bumper lip', kind='toggle', default=1, help='Make the 3MF for the bumper lip (both halves).'),
+    ]},
+]
+HIDDEN = {'FACE_U1': 0.333, 'FACE_U2': 0.667}      # where the curve handles sit along the face (set by dragging)
+CONTROLS = {c['name']: c for g in GROUPS for c in g['controls']}
+DEFAULTS = {n: c['default'] for n, c in CONTROLS.items()}
+DEFAULTS.update(HIDDEN)
+
+
+def clean(values):
+    """Known settings only, numbers only, inside their ranges."""
+    out = dict(DEFAULTS)
+    for k, v in (values or {}).items():
+        if k not in DEFAULTS:
+            continue
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            continue
+        c = CONTROLS.get(k)
+        if c and c['kind'] == 'slider':
+            v = min(max(v, c['min']), c['max'])
+        elif c and c['kind'] in ('toggle', 'choice'):
+            v = int(round(v))
+        elif k in HIDDEN:
+            v = min(max(v, 0.05), 0.95)
+        out[k] = v
+    return out
+
+
+def load_saved():
+    try:
+        with open(SAVED, encoding='utf-8') as f:
+            return clean(json.load(f))
+    except Exception:
+        return dict(DEFAULTS)
+
+
+def save_settings(values):
+    with open(SAVED, 'w', encoding='utf-8') as f:
+        json.dump(clean(values), f, indent=2)
+
+
+def gen_args(values):
+    a = []
+    for k, v in clean(values).items():
+        a += ['--set', f'{k}={v:g}']
+    return a
+
+
+def error_text(stderr, stdout=''):
+    """The generator stops with a plain sentence when something is not possible - show just that."""
+    lines = [l.strip() for l in (stderr or '').strip().splitlines() if l.strip()]
+    if not lines:
+        lines = [l.strip() for l in (stdout or '').strip().splitlines() if l.strip()][-1:]
+    if not lines:
+        return 'The generator stopped without saying why.'
+    last = lines[-1]
+    for p in ('SystemExit: ', 'RuntimeError: ', 'ValueError: ', 'Exception: '):
+        last = last.replace(p, '')
+    return last
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Running the generator. A newer preview request replaces an older one that is still running.
+# ---------------------------------------------------------------------------------------------------------
+_running = {}
+_run_lock = threading.Lock()
+
+
+def run_generator(kind, args, timeout=600):
+    cmd = [sys.executable, SCRIPT] + args
+    p = subprocess.Popen(cmd, cwd=SRC, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         creationflags=NO_WINDOW)
+    with _run_lock:
+        old = _running.get(kind)
+        _running[kind] = p
+    if old and old.poll() is None:
+        try:
+            old.kill()
+        except Exception:
+            pass
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        return None, 'Timed out', True
+    with _run_lock:
+        superseded = _running.get(kind) is not p
+    return (out, err, superseded) if p.returncode == 0 else (None, error_text(err, out), superseded)
+
+
+def preview(values):
+    out, err, superseded = run_generator('preview', [tempfile.gettempdir(), '--profile-only'] + gen_args(values), timeout=120)
+    if superseded:
+        return {'superseded': True}
+    if out is None:
+        return {'error': err}
+    try:
+        return {'data': json.loads(out.strip().splitlines()[-1])}
+    except Exception:
+        return {'error': 'Could not read the preview.'}
+
+
+def mesh(values):
+    """Flare shapes for the 3D view, packed as: u32 header length, JSON header, float32 triangle arrays."""
+    fd, path = tempfile.mkstemp(suffix='.npz', prefix='acty_mesh_')
+    os.close(fd)
+    try:
+        out, err, superseded = run_generator('mesh', [os.path.dirname(path), '--mesh', path] + gen_args(values), timeout=300)
+        if superseded:
+            return None, 'superseded'
+        if out is None:
+            return None, err
+        z = np.load(path)
+        parts, blobs, off = [], [], 0
+        for k in ('front', 'rear', 'lip'):
+            if k in z.files:
+                a = np.ascontiguousarray(z[k].reshape(-1), np.float32)
+                parts.append({'name': k, 'offset': off, 'count': int(a.size)})
+                blobs.append(a.tobytes()); off += a.nbytes
+        head = json.dumps({'parts': parts}).encode()
+        pad = (4 - (len(head) % 4)) % 4
+        head += b' ' * pad
+        return struct.pack('<I', len(head)) + head + b''.join(blobs), None
+    finally:
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+
+
+_body_cache = None
+
+
+def body_bin():
+    """The scanned truck as an indexed mesh: u32 vertex count, u32 index count, float32 xyz, uint32 indices."""
+    global _body_cache
+    if _body_cache is None:
+        cache = os.path.join(tempfile.gettempdir(), f'acty_body_{os.path.getmtime(os.path.join(SRC, "body.npy")):.0f}.bin')
+        if os.path.exists(cache):
+            _body_cache = open(cache, 'rb').read()
+        else:
+            T = np.load(os.path.join(SRC, 'body.npy')).reshape(-1, 3)
+            V, idx = np.unique(T.round(2), axis=0, return_inverse=True)
+            V = V.astype(np.float32); idx = idx.reshape(-1).astype(np.uint32)
+            _body_cache = struct.pack('<II', len(V), len(idx)) + V.tobytes() + idx.tobytes()
+            try:
+                open(cache, 'wb').write(_body_cache)
+            except Exception:
+                pass
+    return _body_cache
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Generating the 3MFs runs as a background job; the page polls it for progress.
+# ---------------------------------------------------------------------------------------------------------
+class Job:
+    def __init__(self, values):
+        self.id = uuid.uuid4().hex[:8]
+        self.log, self.done, self.ok, self.error = [], False, False, None
+        self.started = time.time()
+        self.proc = None
+        threading.Thread(target=self.run, args=(values,), daemon=True).start()
+
+    def run(self, values):
+        try:
+            self.proc = subprocess.Popen([sys.executable, '-u', SCRIPT, HERE] + gen_args(values), cwd=SRC,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                         creationflags=NO_WINDOW, bufsize=1)
+            for line in self.proc.stdout:
+                self.log.append(line.rstrip())
+            self.proc.wait()
+            self.ok = self.proc.returncode == 0
+            if not self.ok:
+                self.error = error_text('\n'.join(self.log))
+        except Exception as e:
+            self.error = str(e)
+        self.done = True
+
+    def state(self, since=0):
+        return {'id': self.id, 'done': self.done, 'ok': self.ok, 'error': self.error,
+                'log': self.log[since:], 'next': len(self.log), 'elapsed': round(time.time() - self.started, 1)}
+
+
+JOB = None
+
+
+def list_files():
+    out = []
+    if os.path.isdir(OUT_DIR):
+        for n in sorted(os.listdir(OUT_DIR)):
+            if n.lower().endswith('.3mf'):
+                p = os.path.join(OUT_DIR, n)
+                out.append({'name': n, 'size': os.path.getsize(p), 'mtime': os.path.getmtime(p)})
+    return out
+
+
+def open_path(path):
+    if sys.platform.startswith('win'):
+        os.startfile(path)                                          # noqa (Windows only)
+    elif sys.platform == 'darwin':
+        subprocess.Popen(['open', path])
+    else:
+        subprocess.Popen(['xdg-open', path])
+
+
+# ---------------------------------------------------------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------------------------------------------------------
+TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+         '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon',
+         '.woff2': 'font/woff2'}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'ActyFlareStudio/' + VERSION
+
+    def log_message(self, fmt, *args):            # keep the console quiet except for errors
+        if args and str(args[1])[:1] in '45':
+            sys.stderr.write('%s %s\n' % (self.address_string(), fmt % args))
+
+    def send(self, code, body, ctype='application/json', extra=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 20_000_000:
+            raise ValueError('too large')
+        raw = self.rfile.read(n) if n else b'{}'
+        return json.loads(raw or b'{}')
+
+    def local_only(self):
+        host = (self.headers.get('Host') or '').split(':')[0]
+        return host in ('127.0.0.1', 'localhost', '[::1]')
+
+    def do_GET(self):
+        if not self.local_only():
+            return self.send(403, {'error': 'local use only'})
+        path = unquote(urlparse(self.path).path)
+        if path == '/api/schema':
+            return self.send(200, {'groups': GROUPS, 'defaults': DEFAULTS, 'hidden': HIDDEN, 'saved': load_saved(),
+                                   'version': VERSION})
+        if path == '/api/body':
+            return self.send(200, body_bin(), 'application/octet-stream')
+        if path == '/api/files':
+            return self.send(200, {'files': list_files(), 'folder': OUT_DIR})
+        if path == '/api/job':
+            q = urlparse(self.path).query
+            since = int(dict(p.split('=') for p in q.split('&') if '=' in p).get('since', 0)) if q else 0
+            return self.send(200, JOB.state(since) if JOB else {'id': None})
+        if path.startswith('/3mf/'):
+            name = os.path.basename(path[5:])
+            p = os.path.join(OUT_DIR, name)
+            if name.lower().endswith('.3mf') and os.path.isfile(p):
+                return self.send(200, open(p, 'rb').read(), 'model/3mf',
+                                 {'Content-Disposition': f'attachment; filename="{name}"'})
+            return self.send(404, {'error': 'not found'})
+        # static files
+        rel = 'index.html' if path in ('/', '') else path.lstrip('/')
+        full = os.path.normpath(os.path.join(WEB, rel))
+        if not full.startswith(os.path.normpath(WEB)) or not os.path.isfile(full):
+            return self.send(404, 'Not found', 'text/plain')
+        ext = os.path.splitext(full)[1].lower()
+        return self.send(200, open(full, 'rb').read(), TYPES.get(ext, 'application/octet-stream'))
+
+    def do_POST(self):
+        global JOB
+        if not self.local_only():
+            return self.send(403, {'error': 'local use only'})
+        path = urlparse(self.path).path
+        try:
+            req = self.body()
+        except Exception:
+            return self.send(400, {'error': 'bad request'})
+        values = req.get('values') or {}
+        if path == '/api/preview':
+            return self.send(200, preview(values))
+        if path == '/api/mesh':
+            data, err = mesh(values)
+            if data is None:
+                return self.send(200 if err == 'superseded' else 422, {'error': err, 'superseded': err == 'superseded'})
+            return self.send(200, data, 'application/octet-stream')
+        if path == '/api/save':
+            save_settings(values)
+            return self.send(200, {'ok': True})
+        if path == '/api/generate':
+            if JOB and not JOB.done:
+                return self.send(409, {'error': 'Already making the files'})
+            save_settings(values)
+            JOB = Job(values)
+            return self.send(200, JOB.state())
+        if path == '/api/cancel':
+            if JOB and not JOB.done and JOB.proc:
+                JOB.proc.kill()
+            return self.send(200, {'ok': True})
+        if path == '/api/open':
+            target = req.get('file')
+            p = os.path.join(OUT_DIR, os.path.basename(target)) if target else OUT_DIR
+            os.makedirs(OUT_DIR, exist_ok=True)
+            if os.path.exists(p):
+                try:
+                    open_path(p)
+                    return self.send(200, {'ok': True})
+                except Exception as e:
+                    return self.send(500, {'error': str(e)})
+            return self.send(404, {'error': 'not found'})
+        if path == '/api/save-image':                   # used to make the README screenshots
+            name = re.sub(r'[^a-z0-9_-]', '', str(req.get('name', 'shot')).lower())[:40] or 'shot'
+            data = str(req.get('data', ''))
+            if not data.startswith('data:image/png;base64,'):
+                return self.send(400, {'error': 'png only'})
+            os.makedirs(DOCS, exist_ok=True)
+            with open(os.path.join(DOCS, name + '.png'), 'wb') as f:
+                f.write(base64.b64decode(data.split(',', 1)[1]))
+            return self.send(200, {'ok': True})
+        return self.send(404, {'error': 'unknown'})
+
+
+def free_port(start):
+    for p in range(start, start + 50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(('127.0.0.1', p))
+                return p
+            except OSError:
+                continue
+    raise SystemExit('No free port found')
+
+
+def main():
+    args = sys.argv[1:]
+    port = int(args[args.index('--port') + 1]) if '--port' in args else free_port(8765)
+    srv = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    url = f'http://localhost:{port}/'
+    print(f'Acty Flare Studio {VERSION} is running at {url}')
+    print('Leave this window open while you use it; close it (or press Ctrl+C) to stop.')
+    threading.Thread(target=body_bin, daemon=True).start()          # get the truck ready while the page loads
+    if '--no-open' not in args:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == '__main__':
+    main()

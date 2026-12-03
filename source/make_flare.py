@@ -261,8 +261,8 @@ def front_profile(f=1.0, sb=None):
     Outer face: a curved slope (cubic, two handles) from the body out to a rounded lip edge, then a return
     wall that runs all the way back to the body line. Printed body-side down; the hidden space inside has
     45-degree sides so nothing needs support. f < 1 shrinks it for the tapered ends (same point count)."""
-    # Tapered ends: the flare sinks down towards the body while keeping its full footprint and lip line,
-    # so the face just gets flatter (no pinched neck). FO_MIN is the lowest the hollow lip can go.
+    # Tapered ends: the flare sinks down towards the body and gets narrower on it, keeping its lip line.
+    # FO_MIN is the lowest the hollow lip can go.
     rr_ = face_shape.lip_radius(THK)
     FO_MIN = 2*rr_ + 1.5
     FO = min(FLARE_OUT, FO_MIN + f*(FLARE_OUT - FO_MIN))
@@ -273,6 +273,11 @@ def front_profile(f=1.0, sb=None):
     main = f >= 1 and sb is None          # the standard full-size profile (the one the window shows)
     if not main:
         sB_t = sb if sb is not None else -RI + (FLARE_OUT - face_shape.EDGE_T) / np.tan(np.radians(FACE_ANGLE))
+        if sb is None and f < 1:
+            # the tapered end shrinks both ways: it stands out less AND gets narrower on the body, towards the
+            # narrowest footprint the rounded lip still fits on
+            sB_min = max(-RI + 2*rr_ + 6.0, 8.0)
+            sB_t = sB_min + f*(sB_t - sB_min)
         ang = float(np.degrees(np.arctan2(FO - face_shape.EDGE_T, sB_t + RI)))
     F_ = face_shape.outer(FO, RI, ang, THK, FACE_U1, FACE_C1*f, FACE_U2, FACE_C2*f, n=NFACE, dense=True)
     s_B, face, arc, nrm = F_['B'][0], F_['face'].copy(), F_['arc'], F_['nrm']

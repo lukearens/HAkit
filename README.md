@@ -39,8 +39,9 @@ turned to their best printing side and laid out on plates.
 - Install [Python](https://www.python.org/downloads/) (3.10 or newer).
 - Download this app: the green **Code** button at the top of this page, then **Download ZIP**, then unzip it.
 
-**2. Run the app.** In the unzipped folder, double-click **`Start Flare Studio.bat`**. On a Mac or Linux, run
-`./start.sh` instead.
+**2. Run the app.** In the unzipped folder, double-click **`Start Flare Studio.bat`**. On a Mac, double-click
+**`Start Flare Studio.command`** instead. The first time, macOS may block it: right-click it, choose **Open**, then
+**Open** again. On Linux, run `./start.sh`.
 
 The app opens in your browser. The first start takes a minute and needs an internet connection: it installs two
 Python packages and loads the 3D viewer. Everything runs on your own computer and nothing is uploaded.

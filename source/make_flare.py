@@ -61,6 +61,8 @@ VISOR_SLOPE   = 12.0   # how much it slopes down towards the front (degrees; it 
 VISOR_KICK    = 16.0   # how much the front edge turns up (degrees, over its last 90 mm)
 VISOR_THK     = 14.0   # thickness (hollow inside)
 VISOR_CORNER  = 80.0   # radius of the front corners, seen from above
+VISOR_POINT   = 10.0   # how much further forward the middle of the front edge reaches than its ends (a shallow
+                       # point, seen from above; the front edge stays level seen from the front)
 # --- wheels and tyres (stock HA3/HA4: 145R12 = 145/80R12 on 12 x 3.5 ET40, 4 x 100) ---
 TYRE_W        = 145.0  # tyre section width, mm (the 145 in 145/80R12)
 TYRE_AR       = 80.0   # aspect ratio, % (the 80 in 145/80R12)
@@ -881,10 +883,11 @@ def lip_post(T, a, b):
 # ======================= ROOF VISOR =======================
 # A thin shelf along the roof's front edge, out over the top of the windscreen: it sits on the roof where the roof
 # slopes down at VISOR_SLOPE, runs on forward at that slope and turns up a little at its front edge (VISOR_KICK).
-# Seen from above it is straight across with rounded front corners. Hollow inside (THK skins), with a row of shallow
-# flutes across the back of its top. At each end a flat fin (a tapered leg) drops down and forward onto the top of
-# the A-pillar, blended into the shelf's underside with generous curves. The shelf is printed in pieces standing on
-# end (no supports), joined by keyed sleeves; the fins print flat and key into slots in the shelf's underside.
+# Seen from above the front edge comes to a shallow point in the middle (VISOR_POINT), with rounded corners; seen from
+# the front it is level, and out at the ends the whole shelf rolls down with the roof's rounded side edges. Hollow
+# inside (THK skins). At each end a plate carries the shelf's end shape down into a leg onto the top of the A-pillar.
+# The shelf prints in pieces standing on end (no supports), joined by keyed sleeves; the end plates print flat and
+# plug into the shelf's hollow ends.
 # The roof was measured from the scan into roof.npy (tools/measure_roof.py).
 _RF = np.load(os.path.join(HERE, 'roof.npy')).astype(float)
 RXS, RYS, RH = _RF[1:, 0], _RF[0, 1:], _RF[1:, 1:]
@@ -930,10 +933,35 @@ V_CAMB = float(np.sum(_cz*_cx**2)/np.sum(_cx**4))      # height = V_CAMB * x^2 (
 def v_camber(x, s):
     w = 1.0 - smoothstep((np.asarray(s, float) - V_SR)/(VISOR_OUT - V_SR))
     return V_CAMB*(min(abs(x), V_XEND)**2 - V_XREF**2)*w
+# Out at the ends the roof rolls down into its rounded side edge; the visor rolls down with it (all the way to the
+# front edge), so the ends sit down on the roof instead of standing above it. Measured from the scan where the visor
+# sits on the roof, smoothed, and never steeper than 45 degrees (the pieces print standing on end).
+_rx = np.arange(0.0, V_XEND + 0.1, 2.5)
+_rs = np.arange(V_SR, 0.1, 10.0)
+_rd = np.array([np.mean(roof_z(x_, Y_ROOF_EDGE - _rs)) for x_ in _rx]) - float(np.mean(roof_z(V_XREF, Y_ROOF_EDGE - _rs)))
+_rd = _rd - V_CAMB*(_rx**2 - V_XREF**2)                   # what the camber doesn't already cover
+_rd[_rx < V_XREF] = 0.0
+_rd = np.convolve(np.pad(_rd, 6, mode='edge'), np.ones(13)/13.0, mode='same')[6:-6]
+_rsl = np.clip(-np.diff(_rd)/np.diff(_rx), 0.0, 1.0)      # how fast it falls (1 = 45 degrees)
+_rroll = -np.r_[0.0, np.cumsum(_rsl*np.diff(_rx))]
+def v_roll(x):
+    return float(np.interp(min(abs(x), V_XEND - V_FIN_T), _rx, _rroll))
+def v_out(x):
+    """How far forward the front edge reaches at x (before its corners are rounded): a shallow point in the middle."""
+    a = np.sqrt(x*x + 60.0**2) - 60.0
+    return VISOR_OUT + VISOR_POINT*max(0.0, 1.0 - a/(V_XEND - 60.0))
+def v_map(x, s):
+    """Where the visor's own shape (laid out for VISOR_OUT) is read at s: the forward run is stretched to reach v_out(x),
+    so the front edge is at the same height all the way across."""
+    s = np.asarray(s, float); o = v_out(x)
+    return np.where(s <= V_SP, s, V_SP + (s - V_SP)*(VISOR_OUT - V_SP)/(o - V_SP))
+def v_lo(x, s):
+    """Height of the visor's underside at x, s."""
+    sm = v_map(x, s); return v_lower_ref(sm) + v_camber(x, sm) + v_roll(x)
 def _round_cut(x, r):
     d = min(max(0.0, abs(x) - (V_XEND - r)), r)
     return r - np.sqrt(max(r**2 - d**2, 0.0))
-def v_tip(x): return VISOR_OUT - _round_cut(x, V_CORNER)        # front edge, with rounded corners seen from above
+def v_tip(x): return v_out(x) - _round_cut(x, V_CORNER)        # front edge, with rounded corners seen from above
 def v_back(x): return V_SR + _round_cut(x, V_CORNER_B)          # back edge, the same
 V_NL, V_NR = 90, 10
 V_FEATHER = 120.0                                        # the back edge thickens over this length (the top keeps falling)
@@ -947,8 +975,8 @@ def visor_profile(x):
     """(outer, inner) cross-sections at x, in (s, z): s mm forward of the roof's front edge, z height."""
     s_t, s_r = v_tip(x), v_back(x)
     s = np.linspace(s_r, s_t, V_NL)
-    lo = v_lower_ref(s) + v_camber(x, s)
-    T = v_thick(s, s_r)
+    lo = v_lo(x, s)
+    T = v_thick(v_map(x, s), s_r)
     up = lo + T
     def cap(p_lo, p_up, sgn):
         c = (p_lo + p_up)/2; r = np.linalg.norm(p_up - p_lo)/2
@@ -981,6 +1009,14 @@ def _v_extrude(sec, x0, x1):
     """Extrude a world-(y, z) shape along x from x0 to x1."""
     m = mf.Manifold.extrude(sec, x1 - x0).translate([0, 0, x0])
     return m.transform(np.array([[0, 0, 1.0, 0], [1.0, 0, 0, 0], [0, 1.0, 0, 0]]))
+def _v_rext(sec, x0, x1):
+    """Extrude a world-(y, z) shape laid out without the roll at the ends (see _v_common) from x0 to x1, then bend it
+    down with the roll, so it follows the shelf's hollow."""
+    m = mf.Manifold.extrude(sec, x1 - x0, max(1, int((x1 - x0)/1.0))).translate([0, 0, x0])
+    m = m.transform(np.array([[0, 0, 1.0, 0], [1.0, 0, 0, 0], [0, 1.0, 0, 0]]))
+    def bend(v):
+        v = np.array(v, float); v[:, 2] += np.interp(np.minimum(np.abs(v[:, 0]), V_XS), _rx, _rroll); return v
+    return m.warp_batch(bend)
 def _v_box(x0, x1):
     return mf.Manifold.cube([x1 - x0, 4000.0, 4000.0]).translate([x0, -3000.0, 0.0])
 def _heightfield(x0, x1, s0, s1, zb, step=2.5):
@@ -1012,8 +1048,8 @@ def visor_end():
     front edge curves on from the shelf's top surface down to the foot; the back edge leaves the underside in a
     generous curve. A keyed plug on its inside slides into the shelf's hollow end."""
     xf = V_XS; sr = v_back(xf)
-    lo_ = lambda s: float(v_lower_ref(s) + v_camber(xf, s))
-    up_ = lambda s: lo_(s) + float(v_thick(np.array([s]), sr)[0])
+    lo_ = lambda s: float(v_lo(xf, s))
+    up_ = lambda s: lo_(s) + float(v_thick(v_map(xf, np.array([s])), sr)[0])
     pz = lambda s: float(roof_z(V_XEND - V_FIN_T/2, Y_ROOF_EDGE - s))
     s_t = v_tip(xf)
     s_a, s_c = max(-60.0, sr + 25.0), s_t - 12.0
@@ -1031,35 +1067,36 @@ def visor_end():
     plate = plate - _heightfield(V_XS - 3.0, V_XEND + 3.0, s_fr - 25.0, s_ff + 25.0, 1000.0)
     plate = sorted(plate.decompose(), key=lambda q: -q.volume())[0]
     L = max(JOINT_LEN, 12.0)
-    plug = _v_extrude(_v_ring(_v_common(V_XS - L, V_XS), -JOINT_GAP, -JOINT_GAP - THK), V_XS - L, V_XS + 1.0)
+    plug = _v_rext(_v_ring(_v_common(V_XS - L, V_XS), -JOINT_GAP, -JOINT_GAP - THK), V_XS - L, V_XS + 1.0)
     return plate + plug
 def _v_common(x0, x1):
-    """The hollow that every station from x0 to x1 has (a sleeve built inside it fits all along)."""
+    """The hollow that every station from x0 to x1 has (a sleeve built inside it fits all along), laid out without
+    the roll at the ends: build with _v_rext."""
     out = None
     for x in np.r_[np.arange(x0, x1, 2.5), x1]:
-        q = _v_world2d(visor_profile(x)[1]); out = q if out is None else out ^ q
+        q = _v_world2d(visor_profile(x)[1] - [0.0, v_roll(x)]); out = q if out is None else out ^ q
     return out
 def _v_ring(I, a, b):
     J = mf.JoinType.Round
     return I.offset(a, J, 2.0, 24) - I.offset(b, J, 2.0, 24)
 def _v_sleeve(x0, x1):
     """A sleeve inside the hollow from x0 to x1, JOINT_GAP clear of the skins."""
-    return _v_extrude(_v_ring(_v_common(x0, x1), -JOINT_GAP, -JOINT_GAP - THK), x0, x1)
+    return _v_rext(_v_ring(_v_common(x0, x1), -JOINT_GAP, -JOINT_GAP - THK), x0, x1)
 def _v_fused(xc, d):
     """Where a sleeve starts inside its own piece (on the side -d of the cut at xc): fused to the skins, with a
     45-degree chamfer at its far end so it prints without support (the piece stands on its other end)."""
     x_far = xc - 6.0*d
     I = _v_common(min(xc, x_far), max(xc, x_far))
-    m = _v_extrude(_v_ring(I, 0.4, -THK), min(xc, xc - 3.0*d), max(xc, xc - 3.0*d))
+    m = _v_rext(_v_ring(I, 0.4, -THK), min(xc, xc - 3.0*d), max(xc, xc - 3.0*d))
     for k in range(12):                                    # 0.25 mm steps: 45 degrees
         xa, xb = xc - 3.0*d - 0.25*k*d, xc - 3.0*d - 0.25*(k + 1)*d
-        m = m + _v_extrude(_v_ring(I, 0.4, -THK*(11 - k)/12.0), min(xa, xb), max(xa, xb))
+        m = m + _v_rext(_v_ring(I, 0.4, -THK*(11 - k)/12.0), min(xa, xb), max(xa, xb))
     return m
 def _v_keys(xc, d, L, host, recv):
     """Two bumps on the sleeve (it runs from the cut at xc a length L in direction d), in dimples in recv."""
     g = JOINT_GAP; xk = xc + d*L/2; inn = visor_profile(xk)[1]; n2 = len(inn)//2
     sl_, iu_ = inn[:n2, 0], inn[n2:][::-1, 1]
-    I = _v_extrude(_v_common(min(xc, xc + d*L), max(xc, xc + d*L)), min(xc, xc + d*L), max(xc, xc + d*L))
+    I = _v_rext(_v_common(min(xc, xc + d*L), max(xc, xc + d*L)), min(xc, xc + d*L), max(xc, xc + d*L))
     for u in (0.4, 0.75):
         sk = sl_[0] + u*(sl_[-1] - sl_[0]); zc = float(np.interp(sk, sl_, iu_)) - g + KEY_H - KEY_R
         ctr = [xk, Y_ROOF_EDGE - sk, zc]

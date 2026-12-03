@@ -118,6 +118,9 @@ GROUPS = [
              help='How thick the shelf is. It is hollow inside, with 3 mm skins.'),
         dict(name='VISOR_CORNER', label='Corner radius', unit='mm', kind='slider', default=80.0, min=10, max=150, step=5,
              help='Roundness of the front corners, seen from above.'),
+        dict(name='VISOR_POINT', label='Point in the middle', unit='mm', kind='slider', default=10.0, min=0, max=60, step=1,
+             help='How much further forward the middle of the front edge reaches than its ends: a shallow point, seen '
+                  'from above. 0 = straight across.'),
     ]},
     {'id': 'mount', 'title': 'Mounting', 'icon': 'mount', 'controls': [
         dict(name='HOLES_PER_SEG', label='Clips per piece', unit='', kind='slider', default=2, min=0, max=4, step=1,

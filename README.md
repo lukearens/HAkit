@@ -23,9 +23,9 @@ turned to their best printing side and laid out on plates.
 
   ![The under-lip rounding up into the front flare](docs/seam.png)
 - **Roof visor.** A thin, hollow shelf along the roof's front edge, out over the top of the windscreen, with a
-  straight, level front edge that thins to a fine lip, rounded corners, and an end plate at each end that curves
-  on from the top of the shelf down into a leg onto the A-pillar.
-  Set how far it reaches forward, its depth, slope, front kick, thickness and corner radius. It prints in pieces
+  level front edge that thins to a fine lip and comes to a shallow point in the middle, rounded corners, and
+  ends that roll down with the roof's rounded edges into an end plate and leg onto each A-pillar.
+  Set how far it reaches forward, its depth, slope, front kick, thickness, corner radius and the point. It prints in pieces
   standing on end, with no supports, joined by keyed sleeves, and mounts with tape on the roof and A-pillars.
 - **Wheels and tyres.** Enter tyre width, aspect ratio, wheel diameter, wheel width, offset (ET) and spacer
   thickness. The tyres are drawn on the truck, and the app tells you:

@@ -559,32 +559,34 @@ def rear_path(step=2.5):
     tg_ = np.gradient(P_, axis=0); tg_ /= np.linalg.norm(tg_, axis=1, keepdims=True)
     N_ = np.c_[-tg_[:, 1], tg_[:, 0]]                         # left-hand normal = away from the tyre
     return P_, N_
+R_SB_MAX = 90.0                          # widest the flare may get on the body (top of the legs)
+def rear_outline():
+    """The flare's outer edge in the side view (user's sketch, 2026-12-03): three straight lines. Each leg runs down
+    the outer edge of its metal strip, and the top is level at the highest the flare may go (under a bed side
+    folded out flat). The inner edge is the opening, so each leg widens steadily from its foot to the top."""
+    z0 = R_LEG_BOTTOM - R_EXT - 40.0
+    return np.array([(_line_y(STRIP_F_OUT, z0), z0), (_line_y(STRIP_F_OUT, R_TOP), R_TOP),
+                     (_line_y(STRIP_B_OUT, R_TOP), R_TOP), (_line_y(STRIP_B_OUT, z0), z0)])
 def rear_reach(P_, N_):
-    """How far onto the body the face reaches at each station. Each leg is as wide as its metal strip at every
-    height, so it tapers with the strip from top to bottom (like the reference photos) and its square end matches
-    the strip's bottom; along the top it fits under a folded-flat bed side. Smoothed along the flare, never past
-    the metal."""
-    ss = np.arange(0.5, S_B + 0.01, 0.5)
-    lim = np.empty(len(P_))
-    for i, (p, n) in enumerate(zip(P_, N_)):
-        k = 0
-        while k < len(ss) and on_metal(p[0] + ss[k]*n[0], p[1] + ss[k]*n[1]): k += 1
-        lim[i] = ss[k - 1] if k else 0.0
-        if n[1] > 0.05: lim[i] = min(lim[i], (R_TOP - p[1])/n[1])
+    """How far onto the body the face reaches at each station: out along the normal to the straight outer edge."""
+    Q = rear_outline()
+    lim = np.full(len(P_), np.inf)
+    for q0, q1 in zip(Q[:-1], Q[1:]):
+        e = q1 - q0
+        for i, (p, n) in enumerate(zip(P_, N_)):
+            M_ = np.array([[n[0], -e[0]], [n[1], -e[1]]])
+            if abs(np.linalg.det(M_)) < 1e-9: continue
+            t, u = np.linalg.solve(M_, q0 - p)
+            if t > 0 and -1e-6 <= u <= 1 + 1e-6: lim[i] = min(lim[i], t)
     up = np.where(P_[:, 1] >= R_LEG_BOTTOM + 1.0)[0]          # below the end the legs keep their end width
     lim[:up[0]], lim[up[-1] + 1:] = lim[up[0]], lim[up[-1]]
-    lim = np.maximum(lim, S_B_MIN)
-    h = 12                                                   # ~30 mm each way along the flare
-    pad = np.pad(lim, h, mode='edge')
-    ero = np.array([pad[j:j + 2*h + 1].min() for j in range(len(lim))])
-    pad = np.pad(ero, h, mode='edge')
-    return np.convolve(pad, np.ones(2*h + 1)/(2*h + 1), 'valid')
+    return np.clip(lim, S_B_MIN, R_SB_MAX)
 _clip_cache = {}
 def clip_at(sb):
     """Where the clip hole goes across the foot of the profile that reaches sb onto the body."""
     key = round(float(sb)*2)/2
     if key not in _clip_cache:
-        if key >= S_B - 0.25: _clip_cache[key] = CLIP_S
+        if abs(key - S_B) < 0.25: _clip_cache[key] = CLIP_S
         else: front_profile(1.0, key); _clip_cache[key] = front_profile.last_clip[0]
     return _clip_cache[key]
 if REAR and ZU < R_LEG_BOTTOM + 0.6*R_CORNER + 40:
@@ -594,7 +596,7 @@ if REAR:
     rear = Sweep(PR, nR, np.full(len(PR), XB_R), None, taper_ends=(False, False))
     tapR = rear.taper()
     sbR = rear_reach(PR, nR)
-    rear.profs = [fp(1.0) if sb >= S_B - 0.25 else fp(1.0, sb) for sb in sbR]
+    rear.profs = [fp(1.0) if abs(sb - S_B) < 0.25 else fp(1.0, sb) for sb in sbR]
     NSR = len(PR)
     rear.clip_s = np.array([clip_at(sb) for sb in sbR])
     # fixings where the clip hole is all on the metal and clear of the cut-off ends

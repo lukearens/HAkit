@@ -42,6 +42,18 @@
   <main class="layout">
     <aside class="sidebar" id="sidebar">
       <div id="groups"></div>
+      <!-- moved into the Profile card by app.js -->
+      <div class="section-card" id="section-card">
+        <div class="card-head">
+          <div class="tabs" id="section-tabs">
+            <button data-sec="main" class="on">Cross-section</button>
+            <button data-sec="rear">Rear top run</button>
+          </div>
+        </div>
+        <svg id="section" class="section-svg"></svg>
+        <div class="section-hint" id="section-hint">Drag the handles to shape the face</div>
+      </div>
+
       <div class="sidebar-foot">
         <button class="btn small ghost" id="btn-import" title="Load settings from a .json file">Import</button>
         <button class="btn small ghost" id="btn-export" title="Save these settings to share them">Export</button>
@@ -86,20 +98,6 @@
         <button class="icon-btn" id="btn-shot" title="Save this view as a picture">
           <svg viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg>
         </button>
-      </div>
-
-      <div class="card section-card" id="section-card">
-        <div class="card-head">
-          <div class="tabs" id="section-tabs">
-            <button data-sec="main" class="on">Cross-section</button>
-            <button data-sec="rear">Rear top run</button>
-          </div>
-          <button class="icon-btn small" id="btn-section-size" title="Bigger / smaller">
-            <svg viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>
-          </button>
-        </div>
-        <svg id="section" class="section-svg"></svg>
-        <div class="section-hint" id="section-hint">Drag the handles to shape the face</div>
       </div>
 
       <div class="toast" id="toast" hidden></div>

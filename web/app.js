@@ -69,8 +69,10 @@ function fmt(v, def) {
   return Number(v).toFixed(dec);
 }
 
+let sectionCard = null;   // the cross-section editor: lives at the top of the Profile card
 function buildSidebar() {
   const root = $('#groups');
+  sectionCard = sectionCard || $('#section-card');
   root.innerHTML = '';
   for (const g of state.schema.groups) {
     const box = document.createElement('section');
@@ -82,6 +84,7 @@ function buildSidebar() {
       <div class="group-body">${g.note ? `<div class="group-note">${g.note}</div>` : ''}</div>`;
     $('.group-head', box).onclick = () => box.classList.toggle('closed');
     const body = $('.group-body', box);
+    if (g.id === 'profile') body.appendChild(sectionCard);
     let master = null;
     for (const c of g.controls) {
       ctlDefs[c.name] = c;
@@ -473,15 +476,9 @@ const viewer = (() => {
     const r = canvas.parentElement.getBoundingClientRect();
     renderer.setSize(r.width, r.height, false);
     camera.aspect = r.width / Math.max(r.height, 1);
-    // keep the truck clear of the cross-section card in the bottom-left corner
-    const card = document.getElementById('section-card');
-    const cw = card && card.offsetParent && r.width > 900 ? card.offsetWidth : 0;
-    const dx = Math.min(cw * 0.12, r.width * 0.06);
-    if (dx > 0) camera.setViewOffset(r.width, r.height, -dx, 0, r.width, r.height); else camera.clearViewOffset();
     camera.updateProjectionMatrix();
   }
   new ResizeObserver(resize).observe(canvas.parentElement);
-  new ResizeObserver(resize).observe(document.getElementById('section-card'));
   resize();
 
   function frame(now) {
@@ -644,7 +641,6 @@ const endDrag = () => {
 sec.addEventListener('pointerup', endDrag);
 sec.addEventListener('pointercancel', endDrag);
 $$('#section-tabs button').forEach((b) => (b.onclick = () => { state.sectionTab = b.dataset.sec; state.xf = null; drawSection(); }));
-$('#btn-section-size').onclick = () => { $('#section-card').classList.toggle('big'); state.xf = null; setTimeout(drawSection, 280); };
 new ResizeObserver(() => { if (!state.drag) { state.xf = null; drawSection(); } }).observe(sec);
 
 // ------------------------------------------------------------------ print files drawer

@@ -94,6 +94,9 @@ GROUPS = [
     {'id': 'mount', 'title': 'Mounting', 'icon': 'mount', 'controls': [
         dict(name='HOLES_PER_SEG', label='Clips per piece', unit='', kind='slider', default=2, min=0, max=4, step=1,
              help='Push-in trim clips through the hidden mounting foot of each printed piece, plus tape (0 = tape only).'),
+        dict(name='MOUNT_TAB', label='Mounting tab length', unit='mm', kind='slider', default=40.0, min=20, max=55, step=1,
+             help='How wide the hidden tab under each flare is, from the edge of the face in towards the wheel opening. '
+                  'The clips go through it; a longer tab gives more tape area. It never reaches past the edge of the body.'),
         dict(name='HOLE_D', label='Hole size', unit='mm', kind='slider', default=6.5, min=3, max=12, step=0.5,
              help='6.5 suits common push-in trim clips.'),
     ]},

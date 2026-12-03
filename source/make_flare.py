@@ -29,6 +29,8 @@ FACE_U1       = 0.333  # where the handles sit along the face (0 = body, 1 = lip
 FACE_U2       = 0.667
 REACH_IN      = 10.0   # how far the lip hangs into the wheel opening (min 5)
 HOLES_PER_SEG = 2      # clips / bolts per printed piece
+MOUNT_TAB     = 40.0   # width of the hidden mounting tab (foot) under each flare, from the face's edge on the body
+                       #     in towards the opening (never past the body's edge); the clips go through it
 # --- front flares ---
 SEGMENTS      = 1      # minimum printed pieces per front flare (more are added automatically to fit the printer)
 # --- rear flares ---
@@ -308,8 +310,9 @@ def front_profile(f=1.0, sb=None):
     need = THK + CLIP_HEAD
     room = np.where((grid > F_['Cc'][0]) & (grid < s_f) & (w_in(grid + HOLE_D/2 + 2) >= need))[0]
     clip_s = float(grid[room[-1]]) if len(room) else s_f - HOLE_D
-    s_ft = min(s_B - FOOT_MIN, clip_s - HOLE_D/2 - 3.0, s_f - 0.5)   # inner end of the foot
-    s_ft = max(s_ft, s_i0 + 2.0)
+    s_ft0 = min(s_B - FOOT_MIN, clip_s - HOLE_D/2 - 3.0, s_f - 0.5)  # the least foot: round the clip hole
+    s_ft = min(s_ft0, s_B - MOUNT_TAB)                                # inner end of the foot (the tab length)
+    s_ft = max(s_ft, min(2.0, s_ft0), s_i0 + 2.0)                    # stays on the body, short of its edge
     ss = np.linspace(s_i0, s_f, 40)
     wv = np.maximum(w_in(ss), THK)
     wv[1:-1] += 0.01*(-1.0)**np.arange(1, len(wv)-1)

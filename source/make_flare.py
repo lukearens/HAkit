@@ -170,9 +170,18 @@ class Sweep:
         self.P, self.n, self.xb, self.profs = P, n, xbase, profs
         self.taper_ends = taper_ends
         self.arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    wstretch = None     # per station: mm added at the outer lip (scaled to 0 at the body), for a flat outer line
     def ring(self, i):
         p = self.profs[i]; yz = self.P[i] + p[:,0:1]*self.n[i]
-        return np.c_[self.xb[i] + p[:,1], yz]
+        w = p[:, 1]
+        if self.wstretch is not None and self.wstretch[i]:
+            w = w + self.wstretch[i]*np.clip(w / max(w.max(), 1e-6), 0, 1)
+        return np.c_[self.xb[i] + w, yz]
+    def part(self, i0, i1, profs):
+        """The same path from station i0 to i1, with other profiles (and the same stretch)."""
+        sw = Sweep(self.P[i0:i1 + 1], self.n[i0:i1 + 1], self.xb[i0:i1 + 1], profs)
+        if self.wstretch is not None: sw.wstretch = self.wstretch[i0:i1 + 1]
+        return sw
     def frame(self, i):
         """(base point at s = w = 0, unit vector along s onto the body, unit vector along w out from the body)"""
         return np.r_[self.xb[i], self.P[i]], np.r_[0.0, self.n[i]], np.array([1.0, 0.0, 0.0])
@@ -180,7 +189,8 @@ class Sweep:
         d = self.frame(min(i + 1, len(self.P) - 1))[0] - self.frame(max(i - 1, 0))[0]
         return d / np.linalg.norm(d)
     def with_profs(self, profs):
-        return Sweep(self.P, self.n, self.xb, profs, self.taper_ends)
+        sw = Sweep(self.P, self.n, self.xb, profs, self.taper_ends); sw.wstretch = self.wstretch
+        return sw
     def build(self, i0, i1, holes=(), extras=()):
         rings = [self.ring(i) for i in range(i0, i1+1)]
         M = len(self.profs[0]); holes = [hh for hh in holes if hh[0] > i0 and hh[1] < i1]
@@ -399,13 +409,17 @@ if FRONT_LIP:
 front = Sweep(CF, nF, xsF, None, taper_ends=(True, not FRONT_LIP))
 tapF = front.taper()
 front.profs = [fp(t) for t in tapF]
+# Seen from the front, the outer edge is flat: one vertical plane all the way down the arch, round the corner and
+# along the lip under the door. The body leans in lower down (tumblehome), so lower stations stand out a little more.
+X_FLAT = float(xsF.max()) + FLARE_OUT
+front.wstretch = (X_FLAT - FLARE_OUT - xsF)*tapF
 SOLID_END = 20.0      # the last this-many mm of each tapered end are solid (closed), not an open shell
 def solid_end(sw, tap, at_start):
     """A solid plug filling the flare's outside shape over the last SOLID_END mm of an end."""
     d = sw.arc if at_start else sw.arc[-1] - sw.arc
     idx = np.where(d <= SOLID_END + 1e-6)[0]
     i0, i1 = int(idx.min()), int(idx.max())
-    plug = Sweep(sw.P[i0:i1 + 1], sw.n[i0:i1 + 1], sw.xb[i0:i1 + 1], [filled_outline(t) for t in tap[i0:i1 + 1]])
+    plug = sw.part(i0, i1, [filled_outline(t) for t in tap[i0:i1 + 1]])
     return plug.build(0, i1 - i0)
 
 HS, HP = 20.0, 8.0
@@ -669,7 +683,7 @@ def _inset_sweep(c):
         poly = poly if polyarea(poly) > 0 else poly[::-1]
         poly = poly[::-1] if FLIP else poly
         i0, i1 = max(I_LO - 8, 0), min(I_HI + 8, NSF - 1)
-        sw = Sweep(front.P[i0:i1+1], front.n[i0:i1+1], front.xb[i0:i1+1], [poly]*(i1 - i0 + 1))
+        sw = front.part(i0, i1, [poly]*(i1 - i0 + 1))
         _ease_sweeps[c] = _tris_to_manifold(sw.build(0, i1 - i0))
     return _ease_sweeps[c]
 def _box(y0, y1, z0, z1):
@@ -745,7 +759,8 @@ if FRONT_LIP:
     P3L = np.vstack([P3L, np.c_[_xe, _ey, np.full(len(_ey), Z_LIP)], np.c_[_cx, _cp]])
     S3L = np.vstack([S3L, np.tile(_S0, (len(_ey), 1)), np.c_[np.zeros(len(_cp)), _cn]])
     W3L = np.vstack([W3L, np.tile(_W0, (len(_ey) + len(_cp), 1))])
-    _ws = np.r_[_ws, (1 - _ue)*_ws[-1], np.zeros(len(_cp))]
+    _dflat = X_FLAT - FLARE_OUT - DOOR_SIDE_X                # out to the flare's flat outer line
+    _ws = np.r_[_ws + _u*_dflat, (1 - _ue)*_ws[-1] + _dflat, X_FLAT - FLARE_OUT - _cx]
     lip = Sweep3(P3L, S3L, W3L, None, taper_ends=(False, False))
     lip.wstretch = _ws
     tapL = lip.taper()

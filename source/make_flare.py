@@ -62,6 +62,10 @@ VISOR_DEPTH   = 300.0  # front to back
 VISOR_SLOPE   = 12.0   # how much it slopes down towards the front (degrees; it sits on the roof where the roof has this slope)
 VISOR_KICK    = 16.0   # how much the front edge turns up (degrees, over its last 90 mm)
 VISOR_THK     = 14.0   # thickness (hollow inside)
+VISOR_NOSE_T  = 34.0   # thickness at the front edge: the shelf deepens (its underside drops) from the roof's edge to a
+                       #     thick, rounded front edge - the band you see from the front
+VISOR_END_ANG = 30.0   # seen from above, the ends angle back and inwards from the front corners by this much
+                       #     (degrees; 0 = square ends): the back edge is shorter than the front
 VISOR_CORNER  = 80.0   # radius of the front corners, seen from above
 VISOR_POINT   = 10.0   # how much further forward the middle of the front edge reaches than its ends (a shallow
                        # point, seen from above; the front edge stays level seen from the front)
@@ -985,22 +989,41 @@ def _round_cut(x, r):
     d = min(max(0.0, abs(x) - (V_XEND - r)), r)
     return r - np.sqrt(max(r**2 - d**2, 0.0))
 def v_tip(x): return v_out(x) - _round_cut(x, V_CORNER)        # front edge, with rounded corners seen from above
-def v_back(x): return V_SR + _round_cut(x, V_CORNER_B)          # back edge, the same
+V_END_S = 0.0                                            # at the very ends the back edge comes forward to the roof's edge
+def v_back(x):
+    """Back edge, seen from above: rounded corners, and the ends angled back and inwards (VISOR_END_ANG) from the end
+    plates, so the back edge is shorter than the front. Softly blended where the angled end meets the back edge."""
+    b = V_SR + _round_cut(x, V_CORNER_B)
+    if VISOR_END_ANG <= 0.5: return b
+    a = V_END_S - (V_XEND - abs(x))/np.tan(np.radians(VISOR_END_ANG))   # the angled end, back from (V_XEND, V_END_S)
+    k = 25.0                                             # blend width (mm)
+    h = np.clip(0.5 + 0.5*(a - b)/k, 0.0, 1.0)
+    return float(b*(1 - h) + a*h + k*h*(1 - h))          # smooth maximum of the two
+V_EXTRA = max(VISOR_NOSE_T - VISOR_THK, 0.0)
+def v_extra(x, s):
+    """How far the underside drops below the line it would have (deepening from the roof's edge to the front)."""
+    sm = v_map(x, s); return V_EXTRA*smoothstep(np.clip(np.asarray(sm, float)/max(VISOR_OUT - 25.0, 1.0), 0.0, 1.0))
+def v_under(x, s, s_r):
+    return v_lo(x, s) - v_extra(x, s)
+def v_top(x, s, s_r):
+    return v_lo(x, s) + v_thick(v_map(x, s), s_r)
 V_NL, V_NR = 90, 10
 V_FEATHER = 120.0                                        # the back edge thickens over this length (the top keeps falling)
 V_NOSE = 5.0                                             # thickness at the very front edge
 V_TAPER = min(110.0, 0.6*VISOR_DEPTH)                    # it thins down to the front edge over this length
 def v_thick(s, s_r):
-    """Thickness: feathered at the back edge, full in the middle, tapering to the front edge."""
+    """Thickness above the reference line: feathered at the back edge, full from there on (the front edge gets its
+    depth from the underside dropping, v_extra); without the deepening it tapers to a thin front edge."""
     t = V_TAIL + (VISOR_THK - V_TAIL)*smoothstep((s - s_r)/V_FEATHER)
+    if V_EXTRA > 0: return t
     return np.minimum(t, V_NOSE + (VISOR_THK - V_NOSE)*smoothstep((VISOR_OUT - s)/V_TAPER))
 def visor_profile(x):
     """(outer, inner) cross-sections at x, in (s, z): s mm forward of the roof's front edge, z height."""
     s_t, s_r = v_tip(x), v_back(x)
     s = np.linspace(s_r, s_t, V_NL)
-    lo = v_lo(x, s)
-    T = v_thick(v_map(x, s), s_r)
-    up = lo + T
+    lo = v_under(x, s, s_r)
+    up = v_top(x, s, s_r)
+    T = up - lo
     def cap(p_lo, p_up, sgn):
         c = (p_lo + p_up)/2; r = np.linalg.norm(p_up - p_lo)/2
         a = np.linspace(0, np.pi, V_NR + 2)[1:-1]
@@ -1071,8 +1094,8 @@ def visor_end():
     front edge curves on from the shelf's top surface down to the foot; the back edge leaves the underside in a
     generous curve. A keyed plug on its inside slides into the shelf's hollow end."""
     xf = V_XS; sr = v_back(xf)
-    lo_ = lambda s: float(v_lo(xf, s))
-    up_ = lambda s: lo_(s) + float(v_thick(v_map(xf, np.array([s])), sr)[0])
+    lo_ = lambda s: float(v_under(xf, s, sr))
+    up_ = lambda s: float(v_top(xf, np.array([s]), sr)[0])
     pz = lambda s: float(roof_z(V_XEND - V_FIN_T/2, Y_ROOF_EDGE - s))
     s_t = v_tip(xf)
     s_a, s_c = max(-60.0, sr + 25.0), s_t - 12.0

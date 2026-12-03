@@ -119,6 +119,13 @@ GROUPS = [
              help='How much the front edge turns up, over its last 90 mm.'),
         dict(name='VISOR_THK', label='Thickness', unit='mm', kind='slider', default=14.0, min=10, max=24, step=1,
              help='How thick the shelf is. It is hollow inside, with 3 mm skins.'),
+        dict(name='VISOR_NOSE_T', label='Front edge thickness', unit='mm', kind='slider', default=34.0, min=14, max=50, step=1,
+             help='How deep the front edge is: the band you see from the front. The underside drops from the roof\'s '
+                  'edge to a thick, rounded front edge. Set it to the same as Thickness for a thin, flat shelf. Thicker '
+                  'and deeper visors may not fit standing on the print plate.'),
+        dict(name='VISOR_END_ANG', label='End angle', unit='°', kind='slider', default=30.0, min=0, max=50, step=1,
+             help='Seen from above, the ends angle back and inwards from the front corners, so the back edge is '
+                  'shorter than the front. 0 = square ends.'),
         dict(name='VISOR_CORNER', label='Corner radius', unit='mm', kind='slider', default=80.0, min=10, max=150, step=5,
              help='Roundness of the front corners, seen from above.'),
         dict(name='VISOR_POINT', label='Point in the middle', unit='mm', kind='slider', default=10.0, min=0, max=60, step=1,

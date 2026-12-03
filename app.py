@@ -92,14 +92,10 @@ GROUPS = [
              help='Roundness where the top meets the legs.'),
     ]},
     {'id': 'mount', 'title': 'Mounting', 'icon': 'mount', 'controls': [
-        dict(name='MOUNT', label='Style', kind='choice', default=1,
-             options=[{'value': 1, 'label': 'Hidden clips'}, {'value': 0, 'label': 'Bolt pockets'}],
-             help='Hidden: a mounting foot on the body with push-in trim clips + tape (OE style). '
-                  'Bolt pockets: bolts go in from the outside through recessed pockets in the face, heads just below the surface.'),
-        dict(name='HOLES_PER_SEG', label='Fixings per piece', unit='', kind='slider', default=2, min=0, max=4, step=1,
-             help='Clips or bolts per printed piece (0 = tape only).'),
+        dict(name='HOLES_PER_SEG', label='Clips per piece', unit='', kind='slider', default=2, min=0, max=4, step=1,
+             help='Push-in trim clips through the hidden mounting foot of each printed piece, plus tape (0 = tape only).'),
         dict(name='HOLE_D', label='Hole size', unit='mm', kind='slider', default=6.5, min=3, max=12, step=0.5,
-             help='6.5 suits common push-in trim clips and M6 bolts.'),
+             help='6.5 suits common push-in trim clips.'),
     ]},
     {'id': 'print', 'title': 'Print', 'icon': 'print', 'controls': [
         dict(name='PRINTER', label='Printer', kind='choice', default=0,

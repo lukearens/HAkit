@@ -291,7 +291,6 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.15); }
 .handle.drag { cursor: grabbing; }
 .sec-clip { fill: #f2b134; stroke: #8a5a00; stroke-width: 1; }
 .sec-tape { stroke: #ff5d5d; stroke-width: 3; }
-.sec-pocket { fill: #0b0e12; stroke: var(--accent); stroke-width: 1; }
 
 @media (max-width: 980px) {
   .layout { grid-template-columns: 1fr; grid-template-rows: 55% 45%; }

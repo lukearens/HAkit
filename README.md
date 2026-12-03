@@ -26,8 +26,8 @@ turned to their best printing side and laid out on plates.
   - how much room there is above the tyre, and how far off your speedo will read.
 
   One click makes the flares stand out far enough to cover the tyres. The rear flares keep clear of the tyres too.
-- **Mounting.** Choose a hidden mounting foot with push-in trim clips and tape (OE style), or bolt pockets: bolts go
-  in from the outside through recessed pockets in the face, so their heads sit just below the surface.
+- **Hidden mounting.** Each flare sits on a mounting foot against the body with push-in trim clips and tape, like
+  OEM parts. The bumper lip mounts the same way on a tab under the bumper. Nothing shows from outside.
 - **Ready-to-print 3MFs.** Each piece is a hollow shell open underneath, so supports go inside where you can't see
   them. Printer and filament settings are filled in for the Bambu Lab P2S, H2C or H3C with PETG HF or ASA.
 

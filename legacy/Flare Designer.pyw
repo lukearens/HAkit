@@ -36,12 +36,9 @@ TABS = {
         ('slider', 'FACE_C1', 'Curve near body', 'How the face bows near the body: + fuller, - dished (mm).', 0.0, -20, 30, 0.5),
         ('slider', 'FACE_C2', 'Curve near lip', 'How the face bows near the lip: + fuller, - dished (mm).', 0.0, -20, 30, 0.5),
         ('slider', 'REACH_IN', 'Lip overhang', 'How far the lip hangs into the wheel opening (mm)', 10.0, 5, 30, 1),
-        ('choice', 'MOUNT', 'Mounting style', 'Hidden = mounting foot on the body side with push-in trim clips + tape. '
-         'Pocket = bolts through recessed pockets with washer seats',
-         1, [(1, 'Hidden (OE style)', True), (0, 'Bolt-on (pocket style)', True)]),
-        ('slider', 'HOLES_PER_SEG', 'Fixings per piece', 'Trim clips or bolt pockets per printed piece (0 = tape only)', 2, 0, 4, 1),
+        ('slider', 'HOLES_PER_SEG', 'Clips per piece', 'Push-in trim clips through the mounting foot per printed piece (0 = tape only)', 2, 0, 4, 1),
         ('slider', 'THK', 'Wall thickness', 'Plastic thickness (mm)', 3.0, 2, 6, 0.5),
-        ('slider', 'HOLE_D', 'Hole size', 'Clip or bolt hole. 6.5 suits common push-in trim clips and M6 bolts (mm)', 6.5, 3, 12, 0.5),
+        ('slider', 'HOLE_D', 'Hole size', 'Clip hole. 6.5 suits common push-in trim clips (mm)', 6.5, 3, 12, 0.5),
         ('slider', 'TAPER_LEN', 'End taper length (mm)', 'How far along the arch each end takes to fade into the body (0 = square ends)', 70.0, 0, 150, 5),
         ('slider', 'TAPER_SMOOTH', 'End taper smoothness', 'How gently each end fades in: 0 = straight ramp, 50 = smooth, 100 = extra gentle', 50, 0, 100, 5),
     ],
@@ -366,7 +363,7 @@ class App(tk.Tk):
         W, H = c.winfo_width(), c.winfo_height()
         live, sh = self.shape(v)
         front_tab = self.current_tab() == 'Front'
-        foot = d.get('foot') if v['MOUNT'] == 1 and v['HOLES_PER_SEG'] > 0 and front_tab else None
+        foot = d.get('foot') if v['HOLES_PER_SEG'] > 0 and front_tab else None
         if self._drag is None or self._xf is None:
             ss = [p[0] for p in prof] + [p[0] for p in live]
             ws = [p[1] for p in prof] + [p[1] for p in live]
@@ -397,13 +394,6 @@ class App(tk.Tk):
             c.create_line(X(-7), Y(cs - r), lx + 60, ly - 7, fill='#8a5a00')
             c.create_text(lx, ly, anchor='w', fill='#8a5a00', font=('Segoe UI', 8),
                           text='mounting foot on the body (red = tape) + push-in trim clip into a drilled hole')
-        pk = d.get('pocket') if v['MOUNT'] == 0 and v['HOLES_PER_SEG'] > 0 and self._drag is None else None
-        if pk:   # section through a bolt pocket
-            c.create_polygon(*[q for p in pk['boss'] for q in (X(p[1]), Y(p[0]))], fill='#3f6cc0', outline='#1d3f80')
-            c.create_polygon(*[q for p in pk['void'] for q in (X(p[1]), Y(p[0]))], fill='white', outline='#1d3f80')
-            c.create_polygon(*[q for p in pk['hole'] for q in (X(p[1]), Y(p[0]))], fill='white', outline='#1d3f80')
-            c.create_text(X(wmin) + 4, Y(smin) + 22, anchor='w', fill='#1d3f80', font=('Segoe UI', 8),
-                          text='cut through a bolt pocket: tapered, rounded rim, washer seat')
         # handles: body end (face angle), two curve handles, lip (sticks out + overhang)
         if self.current_tab() not in ('Shared', 'Front'):
             self._handles = {}
@@ -672,13 +662,6 @@ class App(tk.Tk):
             c.create_line(X(cut[-1][0]) + 3, Y(cut[-1][1]), X(cut[-1][0]) + 40, Y(cut[-1][1]) + 22, fill='#333')
             c.create_text(X(cut[-1][0]) + 42, Y(cut[-1][1]) + 22, anchor='w', fill='#333', font=('Segoe UI', 8),
                           text='split at door line')
-        pockets = [f for f in d.get('fixings', []) if f[2] == 'pocket']
-        for y, z, _ in pockets:
-            c.create_oval(X(y) - 4, Y(z) - 4, X(y) + 4, Y(z) + 4, fill='white', outline='#c0392b', width=2)
-        if pockets:
-            lx, ly = 10, 28
-            c.create_oval(lx, ly - 4, lx + 8, ly + 4, fill='white', outline='#c0392b', width=2)
-            c.create_text(lx + 14, ly, anchor='w', text='bolt pockets', fill='#333', font=('Segoe UI', 8))
         wheels = [n for k, n in zip(WHEELS, ('front left', 'front right', 'rear left', 'rear right')) if v.get(k)]
         printer = ['P2S', 'H2C', 'H3C'][v.get('PRINTER', 0)]
         c.create_text(10, 8, anchor='nw', fill='#333', font=('Segoe UI', 8),

@@ -29,7 +29,6 @@ FACE_C2       = 0.0    # curve handle near the lip
 FACE_U1       = 0.333  # where the handles sit along the face (0 = body, 1 = lip); set by dragging in the window
 FACE_U2       = 0.667
 REACH_IN      = 10.0   # how far the lip hangs into the wheel opening (min 5)
-MOUNT         = 1      # 1 = hidden (OE style): push-in trim clips through the mounting foot + tape; 0 = bolt-on (pocket style)
 HOLES_PER_SEG = 2      # clips / bolts per printed piece
 # --- front flares ---
 END_ABOVE_EDGE = 0.0   # where the flare ends: mm above the bottom edge of the body panel at each end of the arch
@@ -62,6 +61,7 @@ WHEEL_LIP     = 1      # make the 3MF for the bumper lip (both halves)
 FLANGE_W, LIP_DROP, ANG0, ANG1, R_FLARE_OUT, R_LEG_BOTTOM, R_GAP, R_LEG_KICK = 30.0, 14.0, 8.0, 176.0, 45.0, 300.0, 40.0, 0.0
 FACE_CURVE, R_LIP_DROP, R_LEG_LIP, TAB_DEPTH = 0.0, 8.0, 25.0, 22.0
 LIP_DOOR_GAP, SEAM_OUT, SEAM_BLEND = 35.0, 45.0, 90.0
+MOUNT = 1          # was: 0 = bolt pockets (removed); every part now mounts on clips + tape
 
 for _kv in _sets:   # overrides from the UI / command line, e.g. --set FLARE_OUT=60
     _k, _v = _kv.split('=', 1)
@@ -385,7 +385,6 @@ front = Sweep(CF, nF, xsF, None, taper_ends=(True, not FRONT_LIP))
 tapF = front.taper()
 front.profs = [fp(t) for t in tapF]
 
-# (bolt-on pocket style needs a solid-modelling library - see MOUNT above)
 HS, HP = 20.0, 8.0
 TOP, BOT = [], []
 arcH = np.r_[0, np.cumsum(np.linalg.norm(np.diff(CF + HS*nF, axis=0), axis=1))]
@@ -433,24 +432,17 @@ def spots(cuts, per, sw, margin, ok):
             if res and sw.arc[ic] - sw.arc[res[-1]] < 2*margin: continue
             res.append(ic)
     return res
-POCKETS = {}      # sweep name -> stations with a fixing (bolt pocket, or clip hole in the foot)
+POCKETS = {}      # sweep name -> stations with a clip hole in the foot
 def pocket_choice(name, sw, ok):
     """Where the fixings go for these cuts; they are cut in after each piece is built."""
     def fn(cuts):
         POCKETS[name] = []
-        if HOLES_PER_SEG > 0 and MOUNT == 1:
+        if HOLES_PER_SEG > 0:
             POCKETS[name] = spots(cuts, HOLES_PER_SEG, sw, HOLE_D/2 + 10, ok)
-        if HOLES_PER_SEG > 0 and MOUNT == 0:
-            for ic in spots(cuts, HOLES_PER_SEG, sw, POCKET['boss'] + 4, ok):
-                k = int(np.searchsorted(cuts, ic, side='right')) - 1
-                k = min(max(k, 0), len(cuts) - 2)
-                if sw.arc[cuts[k+1]] - sw.arc[cuts[k]] >= 120:   # not on the short end caps (they print standing)
-                    POCKETS[name].append(ic)
         return []
     return fn
 
-# ---- pocket geometry (bolt-on / pocket style) ----
-POCKET = {}
+# ---- solid modelling ----
 import manifold3d as mf
 def _to_manifold(V, F):
     return mf.Manifold(mf.Mesh(vert_properties=np.asarray(V, np.float32), tri_verts=np.asarray(F, np.uint32)))
@@ -461,134 +453,7 @@ def _from_manifold(m):
     out = m.to_mesh()
     V = np.asarray(out.vert_properties)[:, :3].astype(float); Fi = np.asarray(out.tri_verts)
     return V[Fi]
-if MOUNT == 0:
-    _o = front_profile.outer                                   # outer outline at full size: (s, w)
-    _face = _o[1:-1]
-    _fs = np.argsort(_face[:, 0])
-    face_w = lambda sv: np.interp(sv, _face[_fs, 0], _face[_fs, 1])
-    _sgrid = np.linspace(_face[:, 0].min(), _face[:, 0].max(), 400)
-    _slope = np.gradient(face_w(_sgrid), _sgrid)
-    face_dw = lambda sv: np.interp(sv, _sgrid, _slope)
-    WASHER = 2.0 * HOLE_D                    # washer outside diameter (M6 -> ~12-13 mm)
-    R_SEAT = WASHER/2 + 0.75                 # flat ledge the washer sits on
-    HEAD = 0.7*HOLE_D + 1.6 + 1.0            # bolt head + washer + 1 mm so it sits below the face
-    DRAFT = np.radians(15)                   # taper of the pocket wall
-    R_RIM, R_BOT = 2.0, 1.2                  # rounded rim, rounded inside corner at the ledge
-    # pocket centre: where the face is a bit over half way out
-    _cand = _sgrid[(face_w(_sgrid) > 0.5*FLARE_OUT)]
-    S_P = float(_cand.max()) if len(_cand) else float(_sgrid[len(_sgrid)//2])
-    S_P = float(np.clip(S_P, max(front_profile.sR, 0.0) + R_SEAT + 8, _face[:, 0].max() - R_SEAT - 3))
-    _rim_low = min(face_w(S_P + R_SEAT), face_w(S_P - R_SEAT))
-    W_L = max(2.0, _rim_low - HEAD)          # height of the washer ledge above the paint
-    POCKET.update(s=S_P, wl=W_L, seat=R_SEAT)
-
-    def _cutter_rz(phi):
-        """Outline (r, w) of the pocket cutter in one direction phi around the bolt axis."""
-        sp, cp = np.sin(phi), np.cos(phi)
-        rc = lambda w: R_SEAT + (w - W_L)*np.tan(DRAFT)
-        w = face_w(S_P)
-        for _ in range(30):                  # where the tapered wall meets the face
-            w = face_w(S_P + rc(w)*sp)
-        X = np.array([rc(w), w])
-        m = face_dw(S_P + X[0]*sp) * sp      # face slope seen in this direction
-        d1 = np.array([np.tan(DRAFT), 1.0]); d1 /= np.linalg.norm(d1)
-        d2 = np.array([1.0, m]); d2 /= np.linalg.norm(d2)
-        th = np.arccos(np.clip(np.dot(d1, d2), -1, 1))
-        L = R_RIM * np.tan(th/2)
-        P1 = X - d1*L
-        n1 = np.array([d1[1], -d1[0]])
-        C = P1 + n1*R_RIM
-        a0 = np.arctan2(*(P1 - C)[::-1]); a1 = np.arctan2(*((X + d2*L) - C)[::-1])
-        if a1 > a0: a1 -= 2*np.pi
-        pts = []
-        cb = np.array([R_SEAT - R_BOT, W_L + R_BOT])  # rounded inside corner at the ledge
-        for q in np.linspace(-np.pi/2, -DRAFT, 5):
-            pts.append(cb + R_BOT*np.array([np.cos(q), np.sin(q)]))
-        pts.append(P1)
-        for q in np.linspace(a0, a1, 8)[1:]:
-            pts.append(C + R_RIM*np.array([np.cos(q), np.sin(q)]))
-        d3 = np.array([1.0, m + 0.35]); d3 /= np.linalg.norm(d3)
-        pts.append(pts[-1] + 4*d3)
-        pts.append(np.array([pts[-1][0], FLARE_OUT + 12]))
-        return np.array(pts)
-    NPHI = 72
-    _phis = np.linspace(0, 2*np.pi, NPHI, endpoint=False)
-    _prof = np.array([_cutter_rz(ph) for ph in _phis])          # (NPHI, K, 2)
-    POCKET['boss'] = float(_prof[:, 5, 0].max() + R_RIM + 2.5)   # solid round boss holding the pocket
-    POCKET['outline'] = _prof[NPHI//4].tolist()                  # section through the pocket centre (towards +s)
-    POCKET['outline_m'] = _prof[3*NPHI//4].tolist()
-
-    def _local_mesh(rings, w_bottom, w_top):
-        """Closed solid of revolution-like shape from rings[(NPHI, K, 2)] in local (r, w) per direction."""
-        K = rings.shape[1]
-        V = []
-        for k in range(K):
-            for i, ph in enumerate(_phis):
-                r_, w_ = rings[i, k]
-                V.append((r_*np.cos(ph), r_*np.sin(ph), w_))
-        V.append((0, 0, w_bottom)); V.append((0, 0, w_top))
-        bc, tc = len(V) - 2, len(V) - 1
-        F = []
-        for k in range(K - 1):
-            for i in range(NPHI):
-                a, b = k*NPHI + i, k*NPHI + (i + 1) % NPHI
-                c, d = a + NPHI, b + NPHI
-                F += [(a, b, d), (a, d, c)]
-        for i in range(NPHI):
-            F.append((bc, (i + 1) % NPHI, i))
-            F.append((tc, (K-1)*NPHI + i, (K-1)*NPHI + (i + 1) % NPHI))
-        V, F = np.array(V, float), np.array(F, np.int64)
-        vol = np.einsum('ij,ij->i', V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])).sum()
-        if vol < 0: F = F[:, [0, 2, 1]]
-        return V, F
-    POCKET['cutter'] = _local_mesh(_prof, W_L, FLARE_OUT + 12)
-
-    def _frame(ic, sw):
-        """Local frame at station ic: u along the flare, v towards the body (s), w out from the body."""
-        base, ev, ew = sw.frame(ic)
-        return base + S_P*ev, sw.tangent(ic), ev, ew
-    _filled = {}
-    def apply_pockets(T, ics, sw):
-        """Add a boss and cut a pocket + bolt hole for each pocket station inside this piece."""
-        if not ics: return T
-        if id(sw) not in _filled:
-            _filled[id(sw)] = sw.with_profs([filled_outline(t) for t in sw.taper()])
-        m = _tris_to_manifold(T)
-        for ic in ics:
-            O, eu, ev, ew = _frame(ic, sw)
-            R = np.c_[eu, ev, ew]                                  # local -> truck rotation (columns)
-            if np.linalg.det(R) < 0: R[:, 0] *= -1                 # keep it a pure rotation (no mirror)
-            def place(V): return np.asarray(V) @ R.T + O
-            arcpos = sw.arc[ic]
-            ia = int(np.searchsorted(sw.arc, arcpos - POCKET['boss'] - 6))
-            ib = int(np.searchsorted(sw.arc, arcpos + POCKET['boss'] + 6))
-            F_ = _tris_to_manifold(_filled[id(sw)].build(max(ia, 0), min(ib, len(sw.P)-1)))
-            boss = mf.Manifold.cylinder(FLARE_OUT + 10, POCKET['boss'], POCKET['boss'], 72)
-            hole = mf.Manifold.cylinder(FLARE_OUT + 20, HOLE_D/2, HOLE_D/2, 48).translate([0, 0, -5])
-            M4 = np.c_[R, O]
-            boss = boss.transform(M4) ^ F_
-            Vc, Fc = POCKET['cutter']
-            cut = _to_manifold(place(Vc), Fc)
-            m = (m + boss) - cut - hole.transform(M4)
-        if os.environ.get('ACTY_DEBUG'): print(f'    [pockets] {len(ics)} in piece: status {m.status()}, genus {m.genus()}, volume {m.volume()/1000:.0f} cm3')
-        return _from_manifold(m)
-else:
-    POCKET['boss'] = 0.0
-    def apply_pockets(T, ics, sw): return T
-
-def pocket_section():
-    """Cross-section of one pocket for the window's drawing (s, w polygons)."""
-    if MOUNT != 0: return None
-    B = POCKET['boss']; S_P = POCKET['s']; o = front_profile.outer
-    lo, hi = max(S_P - B, o[:, 0].min() + THK), min(S_P + B, o[:, 0].max())
-    boss = [(lo, 0.0), (hi, 0.0)] + [(sv, float(face_w(sv))) for sv in np.linspace(hi, lo, 30)]
-    right = [(S_P + r_, w_) for r_, w_ in POCKET['outline'] if w_ <= face_w(S_P + r_) + 0.01]
-    left = [(S_P - r_, w_) for r_, w_ in POCKET['outline_m'] if w_ <= face_w(S_P - r_) + 0.01]
-    void = right + left[::-1]
-    hole = [(S_P - HOLE_D/2, 0.0), (S_P + HOLE_D/2, 0.0), (S_P + HOLE_D/2, POCKET['wl']), (S_P - HOLE_D/2, POCKET['wl'])]
-    return {'boss': boss, 'void': void, 'hole': hole}
-
-# hidden mounting (MOUNT 1): holes in the mounting foot for push-in plastic trim clips (like OEM flares).
+# Hidden mounting: holes in the mounting foot for push-in plastic trim clips (like OEM flares).
 # Push the clips into the flare's foot, then press the flare onto matching holes drilled in the body side.
 TAB_W = 24.0                     # keep cuts this far from fixings
 CLIP_S = front_profile.clip_s    # clip hole position across the foot (full-size profile)
@@ -606,7 +471,7 @@ def apply_clip_holes(T, ics, sw):
         m = m - mf.Manifold.cylinder(THK + 10.0, HOLE_D/2, HOLE_D/2, 40).transform(np.c_[axis_frame(wd), O])
     return _from_manifold(m)
 def apply_fixings(T, ics, sw):
-    return apply_pockets(T, ics, sw) if MOUNT == 0 else apply_clip_holes(T, ics, sw)
+    return apply_clip_holes(T, ics, sw)
 
 # ======================= REAR FLARE =======================
 # The rear uses exactly the same cross-section as the front. Its top is kept under a bed side folded out
@@ -1047,19 +912,16 @@ if PROFILE_ONLY:
         o = (sw.P + hi[:,None]*sw.n)[::every]; i = (sw.P + lo[:,None]*sw.n)[::every]
         return np.vstack([o, i[::-1]]).round(1).tolist()
     def fixings(sw, cuts, ok, name):
-        if MOUNT == 0:
-            pocket_choice(name, sw, ok)(cuts); ics = POCKETS[name]; s_at, kind = POCKET['s'], 'pocket'
-        else:
-            pocket_choice(name, sw, ok)(cuts); ics = POCKETS[name]; s_at, kind = CLIP_S, 'clip'
-        return [[*np.round(sw.P[i] + s_at*sw.n[i], 1).tolist(), kind] for i in ics]
+        pocket_choice(name, sw, ok)(cuts)
+        return [[*np.round(sw.P[i] + CLIP_S*sw.n[i], 1).tolist(), 'clip'] for i in POCKETS[name]]
     F_ = front_profile.shape
     fx = fixings(front, preview_cuts(front, 0, I_HI, 1, BODY_CAPS), ok_front, 'front_body') + \
          fixings(front, preview_cuts(front, I_LO, NSF - 1, SEGMENTS, DOOR_CAPS), ok_front, 'front_door')
     data = {'front_profile': fprof.round(2).tolist(), 'front_band': band(front),
-            'front_wheel': FRONT_WHEEL.tolist(), 'mount': MOUNT,
+            'front_wheel': FRONT_WHEEL.tolist(),
             'foot': [*front_profile.foot, THK, CLIP_S], 'lip_bottom': front_profile.lip_bottom,
             'shape': {k: np.round(F_[k], 2).tolist() for k in ('B', 'C1', 'C2', 'T', 'lip', 'Cc')},
-            'pocket': pocket_section(), 'leg_angle': R_LEG_ANGLE,
+            'leg_angle': R_LEG_ANGLE,
             'door': {'z': DOOR_Z, 'gap': DOOR_GAP, 'cut': door_cut_line(),
                      'lines': [[[DOOR_FRONT_Y, 1100], [DOOR_FRONT_Y, DOOR_BOTTOM_Z], [-1130, DOOR_BOTTOM_Z]],
                                [[Y_SHUT, DOOR_Z], [DOOR_REAR_Y, DOOR_Z], [DOOR_REAR_Y, 1100]]]},
@@ -1102,8 +964,8 @@ if want_front:
     n_pk = len(POCKETS.get('front_body', [])) + len(POCKETS.get('front_door', []))
     pieces = [(P, info, 'cab') for P, info in pb] + [(P, info, 'door') for P, info in pd]
     print(f'FRONT: {len(pieces)} pieces per side, split at the door line ({len(pb)} on the cab, {len(pd)} on the door); ' +
-          (f'{n_pk} clip holes per side in the mounting foot ({HOLE_D:g} mm push-in trim clips) + tape' if n_pk and MOUNT == 1 else
-           f'{n_pk} bolt pockets per side ({HOLE_D:g} mm holes, washer seats)' if n_pk else 'no fixings (tape only)'))
+          (f'{n_pk} clip holes per side in the mounting foot ({HOLE_D:g} mm push-in trim clips) + tape' if n_pk else
+           'no fixings (tape only)'))
     for i, (P, info, where) in enumerate(pieces):
         print(f'  piece {i+1} ({where}): {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}')
     for side in ('RIGHT', 'LEFT'):
@@ -1117,8 +979,7 @@ if want_rear:
     n_pk = len(POCKETS.get('rear', []))
     print(f'REAR: {len(pieces)} pieces per side, same profile as the front on the legs; along the top its edge sits on the metal edge ({ZU:.0f} mm) with a steeper face, '
           f'top at {R_TOP:.0f} mm (folded-flat bed side underside {FLAT_SIDE_Z:.0f}); ' +
-          (f'{n_pk} clip holes per side in the mounting foot + tape' if n_pk and MOUNT == 1 else
-           f'{n_pk} bolt pockets per side' if n_pk else 'no fixings (tape only)'))
+          (f'{n_pk} clip holes per side in the mounting foot + tape' if n_pk else 'no fixings (tape only)'))
     for i, (P, info) in enumerate(pieces):
         print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}')
     for side in ('RIGHT', 'LEFT'):

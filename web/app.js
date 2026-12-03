@@ -560,14 +560,11 @@ function drawSection() {
   if (state.drag) el('polygon', { points: live.pts.map(P).join(' '), class: 'sec-live' });
   // mounting detail
   if (d && !state.drag && !rearTab && v.HOLES_PER_SEG > 0) {
-    if (v.MOUNT === 1 && d.foot) {
+    if (d.foot) {
       const [s0, s1, thk, cs] = d.foot, r = v.HOLE_D / 2;
       el('line', { x1: X(0), y1: Y(s1), x2: X(0), y2: Y(s0), class: 'sec-tape' });
       el('rect', { x: X(-14), y: Y(cs + r * 0.7), width: X(thk + 0.5) - X(-14), height: Y(cs - r * 0.7) - Y(cs + r * 0.7), class: 'sec-clip' });
       el('rect', { x: X(thk), y: Y(cs + r * 1.7), width: X(thk + 2.5) - X(thk), height: Y(cs - r * 1.7) - Y(cs + r * 1.7), class: 'sec-clip' });
-    } else if (v.MOUNT === 0 && d.pocket) {
-      el('polygon', { points: d.pocket.void.map(P).join(' '), class: 'sec-pocket' });
-      el('polygon', { points: d.pocket.hole.map(P).join(' '), class: 'sec-pocket' });
     }
   }
   // dimension: stands out
@@ -578,7 +575,7 @@ function drawSection() {
   info.textContent = rearTab ? 'steeper face to clear a folded-flat bed side' : `face ${fmt(v.FACE_ANGLE, { step: 1 })}° · curve ${v.FACE_C1 >= 0 ? '+' : ''}${v.FACE_C1} / ${v.FACE_C2 >= 0 ? '+' : ''}${v.FACE_C2} mm`;
   $('#section-hint').textContent = rearTab
     ? 'Along the top of the rear flare the face is steeper so it fits under a bed side folded out flat.'
-    : (v.MOUNT === 1 && v.HOLES_PER_SEG > 0 ? 'Drag the handles to shape the face · red = tape on the mounting foot, yellow = trim clip' : 'Drag the handles to shape the face');
+    : (v.HOLES_PER_SEG > 0 ? 'Drag the handles to shape the face · red = tape on the mounting foot, yellow = trim clip' : 'Drag the handles to shape the face');
   if (!editable) return;
   // handles
   const sh = live.shape;

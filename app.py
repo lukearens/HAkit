@@ -65,6 +65,9 @@ GROUPS = [
                   'The front flare is split level with the bottom of the door, with the same gap.'),
         dict(name='LIP_TAB', label='Mounting tab', unit='mm', kind='slider', default=30.0, min=20, max=45, step=1,
              help='How far the tab on top of the lip reaches in under the bumper. Clips go up through it into the bumper.'),
+        dict(name='SILL_TAB', label='Tab under the door', unit='mm', kind='slider', default=40.0, min=20, max=80, step=1,
+             help='Under the door the lip has its own level tab, reaching in under the cab. Clips go up through it '
+                  'into the underside of the cab sill. It sits below the door, so the door still swings clear.'),
         dict(name='F_CORNER', label='Lip corner radius', unit='mm', kind='slider', default=60.0, min=40, max=120, step=1,
              help='Roundness where the front of the wheel arch turns forward into the lip.'),
     ]},

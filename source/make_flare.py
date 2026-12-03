@@ -44,6 +44,7 @@ FRONT_LIP     = 1      # 1 = an under-lip below the front bumper (same profile, 
                        #     level under the door to the wheel arch, where it turns up into the front flare
 SEAM_GAP      = 3.0    # level gap between the flare on the door and the lip under it
 LIP_TAB       = 30.0   # how far the lip's mounting tab reaches in under the bumper
+SILL_TAB      = 40.0   # how far the level tab on the lip under the door reaches in under the cab (clips up into it)
 F_CORNER      = 60.0   # corner radius where the front of the arch turns forward into the lip
 # --- wheels and tyres (stock HA3/HA4: 145R12 = 145/80R12 on 12 x 3.5 ET40, 4 x 100) ---
 TYRE_W        = 145.0  # tyre section width, mm (the 145 in 145/80R12)
@@ -376,6 +377,11 @@ if FRONT_LIP:
     # the lip's share of the arch: from the corner back up the straight while any of it is under the door
     _up = [i for i in range(ic_, 0, -1) if CF[i + 1, 1] < Zb - SEAM_GAP]
     LIP_UP = (CF[_up], nF[_up], xsF[_up])
+    _cr = [i for i in range(ic_, 0, -1) if (CF[i, 1] - Zb)*(CF[i - 1, 1] - Zb) <= 0]
+    _i = _cr[0] if _cr else ic_
+    Y_ARCH_EDGE = float(np.interp(Zb, sorted([CF[_i, 1], CF[_i - 1, 1]]),
+                                  [CF[_i, 0], CF[_i - 1, 0]] if CF[_i, 1] < CF[_i - 1, 1] else [CF[_i - 1, 0], CF[_i, 0]]))
+                                                      # the body's edge at the wheel opening, at the bottom of the door
     CF = np.vstack([CF[:ic_ + 1], arcp]); nF = np.vstack([nF[:ic_ + 1], n_arc])
     xsF = np.r_[xsF[:ic_ + 1], xs_arc]
     xsF_body = np.r_[xsF_body[:ic_ + 1], xb_arc]
@@ -540,9 +546,10 @@ def rear_path(step=2.5):
     N_ = np.c_[-tg_[:, 1], tg_[:, 0]]                         # left-hand normal = away from the tyre
     return P_, N_
 def rear_reach(P_, N_):
-    """How far onto the body the face reaches at each station. Each leg is as wide as its metal strip is at the
-    bottom, all the way up (so the end matches the strip and the section stays even); along the top it fits
-    under a folded-flat bed side. Smoothed along the flare, never past the metal."""
+    """How far onto the body the face reaches at each station. Each leg is as wide as its metal strip at every
+    height, so it tapers with the strip from top to bottom (like the reference photos) and its square end matches
+    the strip's bottom; along the top it fits under a folded-flat bed side. Smoothed along the flare, never past
+    the metal."""
     ss = np.arange(0.5, S_B + 0.01, 0.5)
     lim = np.empty(len(P_))
     for i, (p, n) in enumerate(zip(P_, N_)):
@@ -552,8 +559,6 @@ def rear_reach(P_, N_):
         if n[1] > 0.05: lim[i] = min(lim[i], (R_TOP - p[1])/n[1])
     up = np.where(P_[:, 1] >= R_LEG_BOTTOM + 1.0)[0]          # below the end the legs keep their end width
     lim[:up[0]], lim[up[-1] + 1:] = lim[up[0]], lim[up[-1]]
-    half = np.arange(len(P_)) < len(P_)//2
-    lim = np.minimum(lim, np.where(half, lim[up[0]], lim[up[-1]]))
     lim = np.maximum(lim, S_B_MIN)
     h = 12                                                   # ~30 mm each way along the flare
     pad = np.pad(lim, h, mode='edge')
@@ -714,14 +719,42 @@ if FRONT_LIP:
     TAB_HOLE_W = -(LIP_TAB + 10)/2
     _ha = np.arange(60.0, lip.arc[I_TAB] - 30, 130.0)
     TAB_HOLES = [int(np.searchsorted(lip.arc, a_)) for a_ in _ha]
+    # Under the door the lip has no bumper above it, so the clip tab carries on: level, from the top of the lip in
+    # under the cab (below the door, so the door still swings clear over it), with clips up into the underside of the
+    # cab sill. It runs on unbroken from the bumper's tab, under the door, to the end of the bodywork at the front
+    # edge of the wheel opening (straight on past where the lip itself rounds up into the arch).
+    SILL_PROF = np.array([(_st, 2.0), (_st, -10.0), (_st, -SILL_TAB), (_st - _tt, -SILL_TAB), (_st - _tt, -10.0),
+                          (_st - _tt, 2.0)])
+    if FLIP: SILL_PROF = SILL_PROF[::-1]
+    I_SILL0 = I_TAB - 2                                     # overlaps the bumper's tab: one continuous tab
+    I_LEND = NSL_B + len(_ey) - 1                           # last level station of the lip under the door
+    _yx = np.arange(P3L[I_LEND, 1] + 2.5, Y_ARCH_EDGE - 1.0, 2.5)   # straight on to the edge of the body
+    _PS = np.vstack([P3L[:I_LEND + 1], np.c_[np.full(len(_yx), P3L[I_LEND, 0]), _yx, np.full(len(_yx), Z_LIP)]])
+    _SS = np.vstack([S3L[:I_LEND + 1], np.tile(_S0, (len(_yx), 1))])
+    _WS = np.vstack([W3L[:I_LEND + 1], np.tile(_W0, (len(_yx), 1))])
+    sill_tab = Sweep3(_PS, _SS, _WS, [SILL_PROF]*len(_PS), taper_ends=(False, False))
+    I_SILL1 = len(_PS) - 1
+    SILL_HOLE_W = -(SILL_TAB + 10)/2
+    _s0, _s1 = sill_tab.arc[NSL_B] + 25.0, sill_tab.arc[I_SILL1] - 20.0
+    _ns = max(2, int(np.ceil((_s1 - _s0)/110.0)) + 1)      # clips no more than ~110 mm apart
+    SILL_HOLES = [int(np.searchsorted(sill_tab.arc, a_)) for a_ in np.linspace(_s0, _s1, _ns)]
 def lip_post(T, a, b):
     m = _tris_to_manifold(T)
+    def holes(sw, ics, w, a_, b_):
+        nonlocal m
+        for ic in ics:
+            if a_ + 4 < ic < b_ - 4 and sw.arc[ic] - sw.arc[a_] > 12 and sw.arc[b_] - sw.arc[ic] > 12:
+                O = sw.P[ic] + (S_B_FULL - 12.0)*sw.S3[ic] + w*sw.W3[ic]
+                m = m - mf.Manifold.cylinder(20.0, HOLE_D/2, HOLE_D/2, 40).transform(np.c_[axis_frame(sw.S3[ic]), O])
     if a < I_TAB:
         m = m + _tris_to_manifold(lip_tab.build(a, min(b, I_TAB)))
-        for ic in TAB_HOLES:
-            if a + 4 < ic < b - 4 and lip.arc[ic] - lip.arc[a] > 12 and lip.arc[b] - lip.arc[ic] > 12:
-                O = P3L[ic] + (S_B_FULL - 12.0)*S3L[ic] + TAB_HOLE_W*W3L[ic]
-                m = m - mf.Manifold.cylinder(20.0, HOLE_D/2, HOLE_D/2, 40).transform(np.c_[axis_frame(S3L[ic]), O])
+        holes(lip, TAB_HOLES, TAB_HOLE_W, a, b)
+    # the under-door tab: this piece's share of it (the piece that reaches the end of the level run takes the
+    # straight bit on to the edge of the body too)
+    a2, b2 = max(a, I_SILL0), (I_SILL1 if a < I_LEND <= b else min(b, I_LEND))
+    if b2 - a2 >= 2:
+        m = m + _tris_to_manifold(sill_tab.build(a2, b2))
+        holes(sill_tab, SILL_HOLES, SILL_HOLE_W, a2, b2)
     T = _from_manifold(m)
     if b > NSL_B - 20:
         T = level_cut(T, keep='below')
@@ -1052,7 +1085,8 @@ if want_lip:
     n_pk = len(POCKETS.get('lip', []))
     print(f'BUMPER LIP: {len(pl)} pieces per half, from the middle of the front round the corner, '
           f'hanging under the bumper on a {LIP_TAB:g} mm tab ({len(TAB_HOLES)} holes per half up into the bumper + tape), '
-          f'then level under the door ({SEAM_GAP:g} mm below it) to the arch, where it rounds up into the flare')
+          f'then level under the door ({SEAM_GAP:g} mm below it) to the arch, where it rounds up into the flare; '
+          f'under the door a {SILL_TAB:g} mm tab reaches in under the cab ({len(SILL_HOLES)} holes per half up into the sill + tape)')
     for i, (P, info) in enumerate(pl):
         print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}')
     per_wheel['FRONT_LIP'] = ([(f'Bumper lip right piece {i+1} of {len(pl)}', P) for i, (P, _) in enumerate(pl)] +

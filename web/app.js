@@ -519,6 +519,7 @@ function el(tag, attrs = {}, parent = sec) {
 
 function drawSection() {
   const d = state.data, v = state.values;
+  if (!state.schema || v.FLARE_OUT == null) return;   // nothing to draw until the settings have loaded
   const W = sec.clientWidth || 400, H = sec.clientHeight || 300;
   sec.setAttribute('viewBox', `0 0 ${W} ${H}`);
   sec.innerHTML = '';

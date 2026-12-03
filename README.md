@@ -1,10 +1,10 @@
-# Acty Flare Studio
+# HAkit
 
 Design 3D-printable **fender flares and a front bumper lip for the Honda Acty truck (HA3 / HA4)**. You see them on
 a 3D scan of the truck and get print-ready **Bambu Studio 3MF files**: pieces already split to fit your printer,
 turned to their best printing side and laid out on plates.
 
-![Acty Flare Studio](docs/hero.png)
+![HAkit](docs/hero.png)
 
 ## What it does
 
@@ -40,8 +40,8 @@ turned to their best printing side and laid out on plates.
 - Install [Python](https://www.python.org/downloads/) (3.10 or newer).
 - Download this app: the green **Code** button at the top of this page, then **Download ZIP**, then unzip it.
 
-**2. Run the app.** In the unzipped folder, double-click **`Start Flare Studio.bat`**. On a Mac, double-click
-**`Start Flare Studio.command`** instead. The first time, macOS may block it: right-click it, choose **Open**, then
+**2. Run the app.** In the unzipped folder, double-click **`Start HAkit.bat`**. On a Mac, double-click
+**`Start HAkit.command`** instead. The first time, macOS may block it: right-click it, choose **Open**, then
 **Open** again. On Linux, run `./start.sh`.
 
 The app opens in your browser. The first start takes a minute and needs an internet connection: it installs two

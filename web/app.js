@@ -1,4 +1,4 @@
-// Acty Flare Studio - the page. Talks to app.py (the local server), which runs the generator.
+// HAkit - the page. Talks to app.py (the local server), which runs the generator.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';

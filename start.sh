@@ -1,5 +1,5 @@
 #!/bin/sh
-# Acty Flare Studio - starts the app and opens it in your browser.
+# HAkit - starts the app and opens it in your browser.
 cd "$(dirname "$0")"
 PY=$(command -v python3 || command -v python)
 [ -z "$PY" ] && { echo "Python 3 is needed: https://www.python.org/downloads/"; exit 1; }

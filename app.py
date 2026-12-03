@@ -1,4 +1,4 @@
-"""Acty Flare Studio - local web app for designing Honda Acty HA3/HA4 fender flares and a front bumper lip,
+"""HAkit - local web app for designing Honda Acty HA3/HA4 fender flares and a front bumper lip,
 and turning them into print-ready Bambu Studio 3MF files.
 
     python app.py            start it and open it in your browser
@@ -324,7 +324,7 @@ TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=u
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'ActyFlareStudio/' + VERSION
+    server_version = 'HAkit/' + VERSION
 
     def log_message(self, fmt, *args):            # keep the console quiet except for errors
         if args and str(args[1])[:1] in '45':
@@ -454,7 +454,7 @@ def main():
     port = int(args[args.index('--port') + 1]) if '--port' in args else free_port(8765)
     srv = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     url = f'http://localhost:{port}/'
-    print(f'Acty Flare Studio {VERSION} is running at {url}')
+    print(f'HAkit {VERSION} is running at {url}')
     print('Leave this window open while you use it; close it (or press Ctrl+C) to stop.')
     threading.Thread(target=body_bin, daemon=True).start()          # get the truck ready while the page loads
     if '--no-open' not in args:

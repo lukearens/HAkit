@@ -394,6 +394,13 @@ def end_round(d):
     rounded off (END_ROUND), a quarter ellipse from the full stand-out END_ROUND mm up down to the end."""
     if END_ROUND <= 0 or d >= END_ROUND: return np.inf
     return FLARE_OUT*np.sqrt(max(0.0, 1.0 - ((END_ROUND - max(d, 0.0))/END_ROUND)**2))
+def end_sb(sb, d):
+    """Footprint on the body at d mm from a square-cut end: it shrinks with the rounded-off stand-out (END_ROUND), so
+    the tip closes in to a small rounded nose instead of ending as a low, wide wedge on the body."""
+    c = end_round(d)
+    if not np.isfinite(c): return sb
+    sb_min = max(-REACH_IN + 2*face_shape.lip_radius(THK) + 6.0, 8.0)
+    return min(sb, sb_min + (c/FLARE_OUT)*(sb - sb_min))
 def end_dist(arc, z, zc, from_start):
     """Distance along the flare from where it is cut off level at zc (negative past the cut), from one end."""
     up = np.where(z >= zc)[0]
@@ -705,8 +712,8 @@ if REAR:
     _arcR = np.r_[0, np.cumsum(np.linalg.norm(np.diff(PR, axis=0), axis=1))]
     _dR = np.minimum(end_dist(_arcR, PR[:, 1], R_LEG_BOTTOM, True), end_dist(_arcR, PR[:, 1], R_LEG_BOTTOM, False))
     _lnR = [lean_in(z, PR[:, 1].max(), 0.0, end_round(d))[0] for z, d in zip(PR[:, 1], _dR)]   # lean in, round the feet
-    rear.profs = [fp(1.0) if abs(sb - S_B) < 0.25 and not sm and f >= 1 else fp(f, sb, sm)
-                  for sb, sm, f in zip(sbR, smR, _lnR)]
+    rear.profs = [fp(1.0) if abs(sb - S_B) < 0.25 and not sm and f >= 1 else fp(f, end_sb(sb, d), sm)
+                  for sb, sm, f, d in zip(sbR, smR, _lnR, _dR)]
     NSR = len(PR)
     rear.clip_s = np.array([CLIPS[id(p)][0] for p in rear.profs])
     # fixings where the clip hole is all on the metal, a clip head fits under the face, and clear of the cut-off ends
@@ -740,8 +747,8 @@ Z_TOP_F = float(front.P[:, 1].max())
 _dF = end_dist(front.arc, front.P[:, 1], F_END_Z, True)                  # the back end, cut off at the sill
 if not FRONT_LIP: _dF = np.minimum(_dF, end_dist(front.arc, front.P[:, 1], F_FRONT_END_Z, False))
 _lnF = [lean_in(z, Z_TOP_F, w, end_round(d)) for z, w, d in zip(front.P[:, 1], X_FLAT - FLARE_OUT - xsF, _dF)]
-front.profs = [(fp(1.0) if sb >= S_B - 0.25 else fp(1.0, sb)) if f >= 1 else fp(f, min(sb, S_B))
-               for (f, _), sb in zip(_lnF, sbF)]
+front.profs = [(fp(1.0) if sb >= S_B - 0.25 else fp(1.0, sb)) if f >= 1 else fp(f, min(end_sb(sb, d), S_B))
+               for (f, _), sb, d in zip(_lnF, sbF, _dF)]
 front.wstretch = np.array([w for _, w in _lnF])
 front.clip_s = np.array([CLIPS[id(p)][0] for p in front.profs])
 _clip_fits_F = np.array([CLIPS[id(p)][1] for p in front.profs])

@@ -257,12 +257,12 @@ function updateFit() {
 }
 
 // ------------------------------------------------------------------ 3D viewer
-const PAINT_DEFAULT = '#eceae4';
+const PAINT_DEFAULT = '#ebe5d5';   // a slight cream, like Honda NH-528
 const FINISHES = {
   satin: { color: '#1b1d20', roughness: 0.48, metalness: 0.0, clearcoat: 0.25 },
   raw: { color: '#e0a46c', roughness: 0.72, metalness: 0.0, clearcoat: 0 },
   grey: { color: '#6d7178', roughness: 0.82, metalness: 0.0, clearcoat: 0 },
-  white: { color: '#f1f0ec', roughness: 0.36, metalness: 0.0, clearcoat: 0.5 },
+  white: { color: '#efe9da', roughness: 0.36, metalness: 0.0, clearcoat: 0.5 },
   paint: { color: null, roughness: 0.32, metalness: 0.05, clearcoat: 0.6 },
 };
 const VIEWS = {

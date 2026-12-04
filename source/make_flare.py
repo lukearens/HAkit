@@ -1390,6 +1390,13 @@ V_LEG_FOOT_Z = 1440.0              # the legs' feet (height)
 V_LEG_TAPER = 0.45                 # the band's cross-section is scaled down to this by the foot
 V_BEND_DROP = 90.0                 # ... and has come down this far by where the straight run down the pillar starts
 V_BAND_L = 55.0                    # how deep (front to back) the bent part of the band is
+# Across the pillar (scan, z 1440..1550, measured out from the glass edge): the A-pillar's own flat face runs ~30 mm
+# back from the glass edge, then a groove, then the rain gutter's lip (up to ~8 mm proud) out to the ridge ~55 mm back.
+# The legs sit on the flat face and stay off the gutter.
+V_LEG_U = -21.0                    # the leg's back edge: this far in front of the ridge (mm), short of the gutter's lip
+V_LEG_LIP_U = -24.0                # the pillar's flat face is everything further forward than this (from the ridge)
+V_LEG_BACK = 0.45                  # the leg's back ramps down onto the pillar over this share of its depth ...
+V_LEG_BACK_H = 0.12                # ... to this share of its thickness at its back edge
 def _hull2(P):
     """2D convex hull (monotone chain), counter-clockwise."""
     P = sorted(map(tuple, np.round(P, 4)))
@@ -1464,10 +1471,14 @@ def _v_bend():
         F = _pillar_at(z); Rg = np.array([_pil_fit(1, z), _pil_fit(2, z)])
         u = Rg - F[0]; u /= float(np.linalg.norm(u)); n = np.array([u[1], -u[0]]); n = -n if n[0] < 0 else n
         return F, Rg, u, n, max(float(np.max((F - Rg) @ n)), 0.0) + 1.0
+    def flat(z):                                          # the pillar's flat face's height (n, from the ridge) + 1 mm
+        F, Rg, u, n, _ = face(z)
+        k_ = (F - Rg) @ u < V_LEG_LIP_U
+        return max(float(np.max((F[k_] - Rg) @ n)), -3.0) + 1.0
     th = float(np.ptp(band0[:, 1]))
     def line(z):                                          # where the leg's middle runs, on the pillar's face
         F, Rg, u, n, d0 = face(z)
-        c2 = Rg - u*(0.5*V_BAND_L*0.8) + n*(d0 + 0.5*th*0.75)
+        c2 = Rg + u*(V_LEG_U - 0.5*V_BAND_L*0.8) + n*(flat(z) + 0.5*th*0.75)
         return np.array([c2[0], c2[1], z])
     zq = zc - V_BEND_DROP
     P3 = line(zq)
@@ -1497,7 +1508,16 @@ def _v_bend():
         e = max(L[i] - (L[-1] - r_end), 0.0)/r_end
         k *= np.sqrt(max(1.0 - e*e, 0.04))
         Q = section(sb)
-        profs.append(np.c_[(Q[:, 0] - sc)*k, (Q[:, 1] - zc)*k])
+        pr = np.c_[(Q[:, 0] - sc)*k, (Q[:, 1] - zc)*k]
+        # the back of the leg (the band's back, toward the door) ramps down onto the pillar: squashed toward the
+        # underside (the side on the pillar), eased in round the bend
+        wb = float(smoothstep((L[i] - 0.8*Lb)/(0.9*Lb)))   # (a long blend: from the bend on down)
+        if wb > 0:
+            p0a, p0b = pr[:, 0].min(), pr[:, 0].max(); pb = pr[:, 1].min()
+            g = np.clip((pr[:, 0] - p0a)/max(V_LEG_BACK*(p0b - p0a), 1e-6), 0.0, 1.0)
+            g = V_LEG_BACK_H + (1.0 - V_LEG_BACK_H)*(g*g*(3.0 - 2.0*g))
+            pr[:, 1] = pb + (pr[:, 1] - pb)*(1.0 - wb*(1.0 - g))
+        profs.append(pr)
         S3.append(es.copy()); W3.append(ez.copy())
     # Down the pillar the leg sits flat on its face and reaches right out to its outer edge (the ridge): each section of
     # the straight run is moved so its back is on the face (with the clearance the cut below leaves) and its outer side
@@ -1506,8 +1526,8 @@ def _v_bend():
         F, Rg, u, n, d0 = face(path[i][2])
         Rg3, u3, n3 = np.r_[Rg, path[i][2]], np.r_[u, 0.0], np.r_[n, 0.0]
         R_ = path[i] + profs[i][:, :1]*S3[i] + profs[i][:, 1:2]*W3[i]
-        dn = (d0 + 0.5) - float(np.min((R_ - Rg3) @ n3))
-        du = -1.0 - float(np.max((R_ - Rg3) @ u3))
+        dn = (flat(path[i][2]) + 0.5) - float(np.min((R_ - Rg3) @ n3))
+        du = V_LEG_U - float(np.max((R_ - Rg3) @ u3))
         return dn*n3 + du*u3
     i_s = len(lead) + len(bez) - 1                          # where the straight run starts
     m0 = _move(i_s)
@@ -1525,8 +1545,17 @@ def _v_bend():
     for i in range(len(path)):
         if L[i] <= 0.75*Lb: pts.append(path[i] + profs[i][:, :1]*S3[i] + profs[i][:, 1:2]*W3[i])
     hull_ = mf.Manifold.hull_points(np.vstack(pts))
+    # ... and on down the bend's back (toward the door) to where the straight run starts, so there's no pocket under
+    # the first hull; only the back part of each section, so nothing bulges out under the band's inside
+    pts2 = []
+    for i in range(len(path)):
+        if 0.6*Lb <= L[i] <= Lb:
+            pr = profs[i]; pr = pr[pr[:, 0] <= pr[:, 0].min() + 0.4*np.ptp(pr[:, 0])]
+            pts2.append(path[i] + pr[:, :1]*S3[i] + pr[:, 1:2]*W3[i])
+    if pts2: hull_ = hull_ + mf.Manifold.hull_points(np.vstack(pts2))
     zt_, zb_ = 1545.0, V_LEG_FOOT_Z
-    _, RgT, _, _, _ = face(zt_); FB, RgB, _, _, _ = face(zb_)
+    _, RgT, uT, _, _ = face(zt_); FB, RgB, uB, _, _ = face(zb_)
+    RgT, RgB = RgT + uT*V_LEG_U, RgB + uB*V_LEG_U          # out to the leg's back edge (not over the gutter)
     sA = v_back(xb); mA = 1.0/np.tan(np.radians(VISOR_END_ANG)) if VISOR_END_ANG > 0.5 else 0.0
     A2 = np.array([xb, sA]); B2 = np.array([RgT[0], Y_ROOF_EDGE - RgT[1]]); C2 = np.array([RgB[0], Y_ROOF_EDGE - RgB[1]])
     dA = np.array([1.0, mA]); dA /= np.linalg.norm(dA); dB = C2 - B2; dB /= np.linalg.norm(dB)
@@ -1566,15 +1595,17 @@ def _v_bend():
     slabs = []
     for z in np.arange(V_LEG_FOOT_Z - 30.0, 1560.0, 6.0):
         F, Rg, u, n, d0 = face(z)
-        q = Rg + n*(d0 + 0.5)
-        P = np.array([q - u*70, q + u*60, q + u*60 - n*120, q - u*70 - n*120])
+        q = Rg + n*(d0 + 0.5); qf = Rg + n*(flat(z) + 0.5); lu = V_LEG_LIP_U + 2.0
+        lip = F[(F - Rg) @ u > lu] + n*1.0                                               # the gutter: its own shape
+        P = np.vstack([lip, [qf + u*lu, Rg + u*60 - n*40, Rg + u*60 - n*120, Rg + u*lu - n*120]])
+        Pf = np.array([qf - u*70, qf + u*lu, qf + u*lu - n*120, qf - u*70 - n*120])     # the flat face
         yw = -1120.0 - (1575.0 - z)*0.747
         G = np.array([[F[0][0] + 2.0, yw - 3.0], [0.0, yw - 3.0], [0.0, yw + 150.0], [F[0][0] + 2.0, yw + 150.0]])
-        slabs.append((z, P, G))
+        slabs.append((z, P, G, Pf))
     cut = None
-    for (za, Pa, Ga), (zb, Pb_, Gb) in zip(slabs[:-1], slabs[1:]):
-        for A2, B2 in ((Pa, Pb_), (Ga, Gb)):
-            hh = mf.Manifold.hull_points(np.vstack([np.c_[A2, np.full(4, za)], np.c_[B2, np.full(4, zb)]]))
+    for (za, Pa, Ga, Fa), (zb, Pb_, Gb, Fb) in zip(slabs[:-1], slabs[1:]):
+        for A2, B2 in ((Pa, Pb_), (Ga, Gb), (Fa, Fb)):
+            hh = mf.Manifold.hull_points(np.vstack([np.c_[A2, np.full(len(A2), za)], np.c_[B2, np.full(len(B2), zb)]]))
             cut = hh if cut is None else cut + hh
     bb = band.bounding_box()
     roof = _v_roof_solid(max(bb[0] - 5.0, 0.0), bb[3] + 5.0, bb[1] - 5.0, bb[4] + 5.0)

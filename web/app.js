@@ -342,18 +342,36 @@ const viewer = (() => {
   const seamMat = new THREE.LineBasicMaterial({ color: 0xff5a1f });
   function showSeams(on) { seamGroup.visible = !!on; }
 
-  // The scan's windows and side mirrors (measured from body.npy; x is the distance out from the middle): shown black.
-  function isGlassOrMirror(x, y, z) {
-    // windscreen: one leaning surface from y -1120 at the top (z 1575) to -1475 at the bottom (z 1100), inside the pillars
-    if (x < 545 && z > 1085 && z < 1572 && Math.abs(y - (-1120 - (1575 - z) * 0.747)) < 22) return true;
-    // door windows: inset from the door skin, leaning in towards the top (x 642 at z 1162 to 560 at z 1512)
-    if (y > -1190 && y < -555 && z > 1110 && z < 1550 && Math.abs(x - (560 + (1512 - z) * 0.234)) < 10) return true;
-    // rear window: recessed into the back of the cab
-    if (x < 430 && z > 1225 && z < 1505 && y > -382 && y < -318) return true;
-    // side mirrors: everything out past the cab sides at mirror height
-    if (x > 735 && z > 1000 && z < 1300 && y > -1320 && y < -1150) return true;
-    return false;
+  // The scan's windows and side mirrors (measured from body.npy; x is the distance out from the middle), drawn glossy
+  // black per pixel in the body's shader, so the edges are clean lines however the scan's triangles run.
+  bodyMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vScan;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvScan = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vScan;
+float scanGlass(vec3 p) {
+  float x = abs(p.x), y = p.y, z = p.z;
+  // windscreen: one leaning surface from y -1120 at the top (z 1575) to -1475 at the bottom (z 1100), inside the pillars
+  if (x < 545.0 && z > 1095.0 && z < 1568.0 && abs(y - (-1120.0 - (1575.0 - z) * 0.747)) < 22.0) return 1.0;
+  // door windows: inset from the door skin, leaning in towards the top (x 642 at z 1162 to 560 at z 1512)
+  if (y > -1190.0 && y < -555.0 && z > 1110.0 && z < 1550.0 && abs(x - (560.0 + (1512.0 - z) * 0.234)) < 10.0) return 1.0;
+  // rear window: recessed into the back of the cab
+  if (y > -382.0 && y < -318.0) {
+    vec2 q = abs(vec2(x, z - 1365.0)) - vec2(460.0 - 45.0, 155.0 - 45.0);
+    if (length(max(q, 0.0)) < 45.0) return 1.0;               // rounded rectangle, corners r 45
   }
+  // side mirror heads: out past the door skin (~680) at mirror height
+  if (x > 690.0 && z > 1015.0 && z < 1260.0 && y > -1335.0 && y < -1180.0) return 1.0;
+  return 0.0;
+}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+float glassHere = scanGlass(vScan);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.014, 0.018), glassHere);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, 0.06, glassHere);`);
+  };
 
   function setBody(buf) {
     const dv = new DataView(buf);
@@ -375,21 +393,14 @@ const viewer = (() => {
         if (r < 262 && x > 470) { reg = r < 168 && x > 560 ? 2 : 1; break; }
       }
       if (!reg && z < 236) reg = 3;
-      if (!reg && isGlassOrMirror(x, y, z)) reg = 4;
       bodyRegion[i] = reg;
-    }
-    // the glass is a few big triangles: mark whole triangles by their middle, so the black doesn't fade across them
-    for (let t = 0; t < ni; t += 3) {
-      const a = idx[t], b = idx[t + 1], c = idx[t + 2];
-      const cx = Math.abs(pos[3 * a] + pos[3 * b] + pos[3 * c]) / 3;
-      const cy = (pos[3 * a + 1] + pos[3 * b + 1] + pos[3 * c + 1]) / 3, cz = (pos[3 * a + 2] + pos[3 * b + 2] + pos[3 * c + 2]) / 3;
-      if (isGlassOrMirror(cx, cy, cz)) for (const k of [a, b, c]) if (bodyRegion[k] === 0) bodyRegion[k] = 4;
     }
     const keepIdx = [];
     for (let t = 0; t < ni; t += 3) {
-      const a = bodyRegion[idx[t]], b = bodyRegion[idx[t + 1]], c = bodyRegion[idx[t + 2]];
+      const ia = idx[t], ib = idx[t + 1], ic = idx[t + 2];
+      const a = bodyRegion[ia], b = bodyRegion[ib], c = bodyRegion[ic];
       if ((a === 1 || a === 2) && (b === 1 || b === 2) && (c === 1 || c === 2)) continue;
-      keepIdx.push(idx[t], idx[t + 1], idx[t + 2]);
+      keepIdx.push(ia, ib, ic);
     }
     g.setIndex(new THREE.BufferAttribute(new Uint32Array(keepIdx), 1));
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(nv * 3), 3));
@@ -403,8 +414,7 @@ const viewer = (() => {
     if (!body) return;
     const col = body.geometry.attributes.color;
     const P = new THREE.Color(paint), TY = new THREE.Color('#151618'), RIM = new THREE.Color('#b8bcc2'), UN = new THREE.Color('#26282c');
-    const GL = new THREE.Color('#0a0c0f');                 // windows and mirrors
-    const C = [P, TY, RIM, UN, GL];
+    const C = [P, TY, RIM, UN];
     for (let i = 0; i < bodyRegion.length; i++) { const c = C[bodyRegion[i]]; col.setXYZ(i, c.r, c.g, c.b); }
     col.needsUpdate = true;
     if (finish === 'paint') flareMat.color.set(paint);

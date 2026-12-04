@@ -751,8 +751,10 @@ if REAR:
     _arcR = np.r_[0, np.cumsum(np.linalg.norm(np.diff(PR, axis=0), axis=1))]
     _dR = np.minimum(end_dist(_arcR, PR[:, 1], R_LEG_BOTTOM, True), end_dist(_arcR, PR[:, 1], R_LEG_BOTTOM, False))
     _lnR = [lean_in(z, PR[:, 1].max(), 0.0, end_round(d))[0] for z, d in zip(PR[:, 1], _dR)]   # lean in, round the feet
-    rear.profs = [fp(1.0) if abs(sb - S_B) < 0.25 and not sm and f >= 1 else fp(f, end_sb(sb, d), sm)
-                  for sb, sm, f, d in zip(sbR, smR, _lnR, _dR)]
+    # the footprint always follows the metal (rear_reach), right to the feet: the ends taper only in how far they
+    # stand out from the body, never in how far they reach onto it
+    rear.profs = [fp(1.0) if abs(sb - S_B) < 0.25 and not sm and f >= 1 else fp(f, sb, sm)
+                  for sb, sm, f in zip(sbR, smR, _lnR)]
     NSR = len(PR)
     rear.clip_s = np.array([CLIPS[id(p)][0] for p in rear.profs])
     # fixings where the clip hole is all on the metal, a clip head fits under the face, and clear of the cut-off ends

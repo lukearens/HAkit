@@ -971,7 +971,11 @@ V_FIN_T = 14.0                     # the roll down at the ends is held level ove
 # end piece still prints standing on its inner end without supports) and reaches the roof V_LEG_FOOT mm from the end.
 V_LEG_K = 0.6
 V_END_R = 6.0                      # the end face's edges are rounded over this much
-V_ANT = (560.0, 8.0, 11.0)         # the antenna on the driver's (right, -x) A-pillar: |x|, s of its mast, slot radius
+V_ANT = (560.0, 8.0, 9.0)          # the antenna on the driver's (right, -x) A-pillar: |x|, s of its top, slot radius
+# The antenna's mast runs up the driver's A-pillar's front face, in the scan from z ~1135 to its top at ~1556 (just
+# under the visor's end): x and y as straight lines in z (fitted to the scan's driver-only points).
+V_MAST = ((0.2323, -923.7), (0.6913, -2201.1), 1130.0, 1556.0)
+V_MAST_R = 6.0                     # channel radius round the mast in the driver's leg
 V_HOLLOW_X = V_XEND - 50.0         # the hollow closes off from here out (the end is solid, the corners print cleanly)
 V_LEG_FOOT = 16.0
 V_LEG_S = (-70.0, 0.0, 40.0, 110.0)  # seen from the side: underside starts to sag, foot from .. to, back up by (s, mm)
@@ -1082,6 +1086,7 @@ def v_leg(x, s, lo):
     leg's bottom comes down at most V_LEG_K per mm (it prints standing on its inner end), down onto the roof; where the
     roof falls away faster (over the A-pillar's side) the foot leaves it instead of following it down."""
     xa = abs(x); s = np.asarray(s, float)
+    if V_BEND_X > 0: return np.zeros_like(s)                    # the ends bend down into the legs instead (_v_bend)
     a, b, c, d = V_LEG_S
     w = smoothstep((s - a)/(b - a))*(1.0 - smoothstep((s - c)/(d - c)))
     x0 = _leg_xa()
@@ -1104,9 +1109,13 @@ def _v_shrink(P, r):
     so the sweep stays smooth."""
     if r <= 1e-3: return P
     a0 = polyarea(P)
-    Q = max(mf.CrossSection([P], mf.FillRule.EvenOdd).offset(-r, mf.JoinType.Round, 2.0, 16).to_polygons(),
-            key=lambda q: abs(polyarea(np.asarray(q))))
-    Q = np.asarray(Q, float)
+    cs = mf.CrossSection([P], mf.FillRule.EvenOdd)
+    for rr in (r, 0.7*r, 0.45*r, 0.25*r):                   # a thin outline can't be moved in by all of r
+        pl = [q for q in cs.offset(-rr, mf.JoinType.Round, 2.0, 16).to_polygons() if len(q) >= 3]
+        if pl: break
+    else:
+        c = P.mean(0); return c + (P - c)*0.9
+    Q = np.asarray(max(pl, key=lambda q: abs(polyarea(np.asarray(q)))), float)
     if np.sign(polyarea(Q)) != np.sign(a0): Q = Q[::-1]
     Q = np.roll(Q, -int(np.argmin(np.linalg.norm(Q - P[0], axis=1))), axis=0)
     def tpar(R_):
@@ -1244,89 +1253,48 @@ def visor_coupler(xc, L, A, B):
     c, B = _v_keys(xc, 1.0, L, c, B)
     c, A = _v_keys(xc, -1.0, L, c, A)
     return _solid_only(A), _solid_only(B), _solid_only(c)
-# The legs run on down the A-pillars' front faces (like the Hello Special's): a plate lying just off each pillar's
-# front face, leaning out with it, narrowing towards a rounded foot. Measured from the scan into pillar.npy
-# (tools/measure_pillar.py). They are part of the end pieces (which then need some tree support under the legs).
+# The A-pillars' front faces, measured from the scan into pillar.npy (tools/measure_pillar.py): where the legs run.
 _PIL = np.load(os.path.join(HERE, 'pillar.npy')).astype(float)
-V_PLEG_TOP = 1562.0                # the leg starts inside the visor's end
-V_PLEG_LEN = 150.0                 # ... and runs this far down the pillar (mm of height)
-V_PLEG_T = 7.0                     # plate thickness
-V_PLEG_W = (44.0, 24.0)            # width across the pillar's face: at the top, at the foot
+def _pil_fit(col, z):
+    return float(np.polyval(np.polyfit(_PIL[:, 0], _PIL[:, col], 1), z))
 def _pillar_at(z):
-    """The pillar's front face at height z (right side): glass-edge point F0, ridge R (x, y), out of the measured rows
-    (straight-line fits, so it extends a little above and below what was measured)."""
-    zs = _PIL[:, 0]
-    fit = lambda col: np.polyval(np.polyfit(zs, _PIL[:, col], 1), z)
-    F = np.array([[fit(3 + 2*k), fit(4 + 2*k)] for k in range(9)])
-    return F
-def _v_pillar_leg():
-    """The right-hand leg down the A-pillar, as a manifold. Level slices, each convex, hulled pairwise: a plate on the
-    pillar's front face; near the top its front edge sweeps forward in a curve up into the visor's nose (the front band
-    carries on down into the leg), and above the visor's underside it rounds over inside the visor's end."""
-    if V_PLEG_LEN <= 0: return None
-    xe = V_XEND - 8.0
-    o, _ = visor_profile(xe)
-    nose = o[np.argmax(o[:, 0])]                              # the visor's front edge at its end (s, z)
-    band = o[o[:, 0] > nose[0] - 45.0]
-    z_u = float(band[:, 1].min())                             # the underside of the front band there
-    y_nose = Y_ROOF_EDGE - float(nose[0]) + 6.0
-    z0, z1 = V_PLEG_TOP, z_u - V_PLEG_LEN
-    zs = np.linspace(z0, z1, 60)
-    rings = []
-    for z in zs:
-        F = _pillar_at(z)
-        u = F[-1] - F[0]; L = float(np.linalg.norm(u)); u /= L
-        n = np.array([u[1], -u[0]])                           # outwards and forwards, off the face
-        if n[0] < 0: n = -n
-        d0 = float(np.max((F - F[0]) @ n)) + 1.0               # 1 mm clear of the face
-        t = min(max((z_u - z)/V_PLEG_LEN, 0.0), 1.0)
-        w = V_PLEG_W[0] + (V_PLEG_W[1] - V_PLEG_W[0])*t
-        e = max(t - 0.85, 0.0)/0.15                            # the foot rounds off over its last bit
-        sh = 1.0 - np.sqrt(max(1.0 - e*e, 0.0))
-        w_, th_ = w*(1 - 0.6*sh), V_PLEG_T*(1 - 0.5*sh)
-        c = F[0] + u*(0.5*L) + n*(d0 + V_PLEG_T/2)
-        cr = min(2.5, th_/2 - 0.1)
-        pts = []
-        for sa, sb in ((1, 1), (-1, 1), (-1, -1), (1, -1)):   # a rectangle with chamfered corners (convex)
-            for a_, b_ in ((sa*(w_/2), sb*(th_/2 - cr)), (sa*(w_/2 - cr), sb*(th_/2))):
-                pts.append(c + u*a_ + n*b_)
-        pts = np.array(pts)
-        R = max(float(pts[:, 1].min()) - y_nose, 0.0)           # how far forward the nose is from the leg
-        d = z_u - z                                            # a concave quarter-circle from the nose down
-        if R > 0:
-            Rz = 1.4*R
-            E = R if d <= 0 else (R*(1.0 - np.sqrt(max(1.0 - (1.0 - d/Rz)**2, 0.0))) if d < Rz else 0.0)
-            if E > 0.3:
-                fr = pts[np.argsort(pts[:, 1])[:4]].copy()      # the front edge, pushed forward
-                fr[:, 1] -= E
-                pts = np.vstack([pts, fr])
-        dz = max(z_u - z, 0.0)                                 # held within the visor's end at the top, then let out
-        pts[:, 0] = np.minimum(pts[:, 0], V_XEND - 3.0 + 40.0*(dz/50.0)**2)   # ... in a smooth curve onto the pillar
-        if z > z_u:                                            # above the underside: round over inside the end
-            ee = min((z - z_u)/max(z0 - z_u, 1.0), 1.0)
-            xin = V_XEND - 14.0
-            xo = pts[:, 0].max()
-            cap = xin + (max(xo, xin) - xin)*np.sqrt(max(1.0 - ee*ee, 0.0))
-            pts[:, 0] = np.minimum(pts[:, 0], cap)
-        rings.append(np.c_[pts, np.full(len(pts), z)])
-    leg = None
-    for A_, B_ in zip(rings[:-1], rings[1:]):
-        h = mf.Manifold.hull_points(np.vstack([A_, B_]))
-        leg = h if leg is None else leg + h
-    return leg
+    """The pillar's front face at height z (right side): 9 points (x, y) from the glass edge out to the ridge (its
+    outer edge), from straight-line fits to the measured rows (so it extends a little above and below them)."""
+    return np.array([[_pil_fit(3 + 2*k, z), _pil_fit(4 + 2*k, z)] for k in range(9)])
+def _v_antenna_base():
+    """The antenna's base on the driver's A-pillar (measured into antenna_base.npy by tools/measure_pillar.py), grown
+    1.5 mm: the driver's leg is pocketed round it."""
+    K = np.load(os.path.join(HERE, 'antenna_base.npy')).astype(float)
+    K = K[K[:, 2] < 1512.0]                               # the base (the post above it goes through the slot)
+    c = np.array([[sx, sy, sz] for sx in (-1.5, 1.5) for sy in (-1.5, 1.5) for sz in (-1.5, 1.5)])
+    return mf.Manifold.hull_points((K[:, None, :] + c[None]).reshape(-1, 3))
+def _mast_at(z):
+    (ax_, bx), (ay, by), _, _ = V_MAST
+    return np.array([ax_*z + bx, ay*z + by, z])
+def _capsule(p, q, r):
+    s_ = mf.Manifold.sphere(r, 24)
+    return (s_.translate(list(p)) + s_.translate(list(q))).hull()
+def _v_mast(r):
+    """Round the antenna's mast, from its foot up its line (on past its top, where it may pull out further), and open
+    from there back into the pillar, so the driver's leg presses on over the mast."""
+    F = _pillar_at(1480.0); u = F[-1] - F[0]; u /= np.linalg.norm(u)
+    n = np.array([u[1], -u[0]]); n = -n if n[0] < 0 else n
+    back = np.array([n[0], -n[1], 0.0])*20.0                 # into the driver's pillar (mirrored: x flips)
+    m = _capsule(_mast_at(V_MAST[2]), _mast_at(1720.0), r)
+    return (m + m.translate(list(back))).hull()
 def _v_antenna():
-    """The slot round the antenna (driver's side, -x): round at the mast, open out through the end."""
-    ax, as_, ar = V_ANT
-    c = mf.CrossSection.circle(ar, 48)
-    sl = (c.translate([-ax, Y_ROOF_EDGE - as_]) + c.translate([-V_XEND - 40.0, Y_ROOF_EDGE - as_])).hull()
-    return mf.Manifold.extrude(sl, 600.0).translate([0, 0, 1300.0])
+    """The slot round the antenna (driver's side, -x) in the visor: along the mast's line, open out through the end."""
+    ar = V_ANT[2]
+    m = _capsule(_mast_at(1440.0), _mast_at(1720.0), ar)
+    return (m + m.translate([-60.0, 0, 0])).hull()
 def visor_parts(n):
     """The visor in n pieces (n even, left to right), each with its sleeves and keys, as manifolds, and the middle
-    joint's loose coupler. The end pieces carry the legs. The sleeves point outwards, so every piece stands on a plain
-    end to print (the end pieces on their inner end, the leg growing up out of the underside at 45 degrees)."""
+    joint's loose coupler, and the two legs (the front band bent down each A-pillar, from the bend's start on: separate
+    pieces, each on a tenon into a mortise in its end piece). The sleeves point outwards, so every shelf piece stands
+    on a plain end to print."""
     outer = _v_sweep(_v_stations(-V_XEND, V_XEND), 0)
-    xh = min(V_HOLLOW_X + 25.0, V_XEND - THK - 1.0)       # the hollow stops where it has closed off
-    shelf = outer - _v_sweep(_v_stations(-xh, xh), 1)
+    xh = min(V_HOLLOW_X + 25.0, V_XEND - THK - 1.0, V_BEND_X - 10.0)   # the hollow stops before the ends bend down
+    shelf = _v_outer_mod(outer, legs=False) - _v_sweep(_v_stations(-xh, xh), 1)
     cuts = np.linspace(-V_XEND, V_XEND, n + 1)
     parts = [_solid_only(shelf ^ _v_box(cuts[k] - (5.0 if k == 0 else 0.0), cuts[k + 1] + (5.0 if k == n - 1 else 0.0)))
              for k in range(n)]
@@ -1343,49 +1311,158 @@ def visor_parts(n):
     if VISOR_ANTENNA:
         parts[0] = _solid_only(parts[0] - _v_antenna())
         if legs is not None:                               # the slot notches the leg's back edge: drop the sliver behind it
-            bits = (legs[1] - _v_antenna()).decompose()
+            bits = (legs[1] - _v_mast(V_MAST_R) - _v_antenna_base()).decompose()
             legs = (legs[0], max(bits, key=lambda m: m.volume()), legs[2])
     return parts, cuts, coupler, (legs[:2] if legs is not None else None)
-V_PEG_R = 3.0                      # the legs' locating pegs (glued up into the end pieces)
-V_PEG_UP = 10.0
-def _peg_spot(leg, outer, z):
-    """A spot (x, y) under the visor where a peg fits in both the leg (just below z) and the visor (above it)."""
-    a = leg.slice(z - 4.0).offset(-(V_PEG_R + 1.5), mf.JoinType.Round)
-    b = outer.slice(z + V_PEG_UP).offset(-(V_PEG_R + 2.0), mf.JoinType.Round)
-    c = a ^ b
-    if c.area() < 1.0: return None
-    return _inner_point(c, np.vstack([np.asarray(q) for q in c.to_polygons() if len(q)]).mean(0))
-def _inner_point(c, m):
-    """The point of cross-section c nearest m that is inside it."""
-    sq = mf.CrossSection.square([0.5, 0.5], True).translate(list(m))
-    if (c ^ sq).area() > 0.2: return m
-    P = np.vstack([np.asarray(q) for q in c.to_polygons() if len(q)])
-    return P[np.argmin(np.linalg.norm(P - m, axis=1))]
+V_BEND_X = 495.0                   # the front band starts to bend down into the leg here (x)
+V_BEND_H = 0.55                    # how round the bend is (Bezier handle, as a share of its span)
+V_LEG_FOOT_Z = 1440.0              # the legs' feet (height)
+V_LEG_TAPER = 0.62                 # the band's cross-section is scaled down to this by the foot
+V_BEND_DROP = 90.0                 # ... and has come down this far by where the straight run down the pillar starts
+V_BAND_L = 55.0                    # how deep (front to back) the bent part of the band is
+def _hull2(P):
+    """2D convex hull (monotone chain), counter-clockwise."""
+    P = sorted(map(tuple, np.round(P, 4)))
+    if len(P) < 3: return np.array(P)
+    cr = lambda o_, a_, b_: (a_[0]-o_[0])*(b_[1]-o_[1]) - (a_[1]-o_[1])*(b_[0]-o_[0])
+    lo, hi = [], []
+    for q in P:
+        while len(lo) >= 2 and cr(lo[-2], lo[-1], q) <= 0: lo.pop()
+        lo.append(q)
+    for q in reversed(P):
+        while len(hi) >= 2 and cr(hi[-2], hi[-1], q) <= 0: hi.pop()
+        hi.append(q)
+    return np.array(lo[:-1] + hi[:-1])
+def _rot_to(a, b, v):
+    """Rotate v by the rotation that takes unit a to unit b (parallel transport)."""
+    c = float(a @ b); ax = np.cross(a, b); sn = float(np.linalg.norm(ax))
+    if sn < 1e-9: return v
+    k = ax/sn
+    return v*c + np.cross(k, v)*sn + k*(k @ v)*(1 - c)
+_BEND = {}
+def _v_bend():
+    """The right-hand end's bend: the front band's own cross-section swept along a path that runs along the band, turns
+    down in one smooth curve and runs on down the A-pillar's front face to a rounded foot. Seen from the front, the
+    band's top becomes the leg's outer edge and its underside the leg's inner edge. Returns (band, keep): the swept
+    band (clear of the pillar and the glass), and the region the visor's own end is trimmed to (the whole profile's
+    hull swept the same way), so the shelf behind rolls down with the band."""
+    if 'b' in _BEND: return _BEND['b']
+    xb = V_BEND_X
+    o, _ = visor_profile(xb)
+    sn = float(o[:, 0].max())
+    bandP = _hull2(o[o[:, 0] > sn - V_BAND_L])
+    fullP = _hull2(o)
+    sc, zc = bandP.mean(0)
+    P0 = np.array([xb, Y_ROOF_EDGE - sc, zc])
+    def face(z):
+        F = _pillar_at(z); Rg = np.array([_pil_fit(1, z), _pil_fit(2, z)])
+        u = Rg - F[0]; u /= float(np.linalg.norm(u)); n = np.array([u[1], -u[0]]); n = -n if n[0] < 0 else n
+        return F, Rg, u, n, max(float(np.max((F - Rg) @ n)), 0.0) + 1.0
+    th = float(np.ptp(bandP[:, 1]))                       # the band's thickness (becomes the leg's width, outwards)
+    def line(z):                                          # where the leg's middle runs, on the pillar's face
+        F, Rg, u, n, d0 = face(z)
+        c2 = Rg - u*(0.5*V_BAND_L*0.8) + n*(d0 + 0.5*th*0.75)
+        return np.array([c2[0], c2[1], z])
+    zq = zc - V_BEND_DROP                                 # where the bend ends and the straight run down starts
+    P3 = line(zq)
+    dp = line(zq - 1.0) - P3; dp /= np.linalg.norm(dp)
+    h = V_BEND_H*float(np.linalg.norm(P3 - P0))
+    P1 = P0 + np.array([1.0, 0, 0])*h; P2 = P3 - dp*h
+    tt = np.linspace(0, 1, 48)
+    bez = [((1-t)**3)*P0 + 3*((1-t)**2)*t*P1 + 3*(1-t)*t*t*P2 + t**3*P3 for t in tt]
+    nstr = max(int((zq - V_LEG_FOOT_Z)/3.0), 2)
+    strt = [line(z) for z in np.linspace(zq, V_LEG_FOOT_Z, nstr + 1)[1:]]
+    lead = [P0 + np.array([-d, 0, 0]) for d in (40.0, 20.0)]
+    path = np.array(lead + bez + strt)
+    L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+    Lb = L[len(lead) + len(bez) - 1]                      # length to the end of the bend
+    T0 = np.array([1.0, 0, 0]); es, ez = np.array([0, -1.0, 0]), np.array([0, 0, 1.0])
+    ringsB, ringsK = [], []
+    Tprev = T0
+    for i, Pp in enumerate(path):
+        T = (path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]); T /= np.linalg.norm(T)
+        es, ez = _rot_to(Tprev, T, es), _rot_to(Tprev, T, ez); Tprev = T
+        f = min(max((L[i] - Lb*0.5)/max(L[-1] - Lb*0.5, 1.0), 0.0), 1.0)
+        k = 1.0 - (1.0 - V_LEG_TAPER)*f
+        r_end = 0.25*th                                     # the foot rounds off over its last bit
+        e = max(L[i] - (L[-1] - r_end), 0.0)/r_end
+        k *= np.sqrt(max(1.0 - e*e, 0.04))
+        mk = lambda Q, kk: np.array([Pp + es*((q[0] - sc)*kk) + ez*((q[1] - zc)*kk) for q in Q])
+        ringsB.append(mk(bandP, k))
+        if L[i] <= Lb + 1e-6: ringsK.append(mk(fullP, 1.0))
+    def loft(R):
+        m = None
+        for A2, B2 in zip(R[:-1], R[1:]):
+            hh = mf.Manifold.hull_points(np.vstack([A2, B2]))
+            m = hh if m is None else m + hh
+        return m
+    band = loft(ringsB)
+    keep = loft(ringsK)
+    # clear of the pillar and the glass: level slabs behind the pillar's face and behind the windscreen
+    slabs = []
+    for z in np.arange(V_LEG_FOOT_Z - 30.0, 1560.0, 6.0):
+        F, Rg, u, n, d0 = face(z)
+        q = Rg + n*(d0 + 0.5)
+        P = np.array([q - u*70, q + u*60, q + u*60 - n*120, q - u*70 - n*120])
+        yw = -1120.0 - (1575.0 - z)*0.747
+        G = np.array([[F[0][0] + 2.0, yw - 3.0], [0.0, yw - 3.0], [0.0, yw + 150.0], [F[0][0] + 2.0, yw + 150.0]])
+        slabs.append((z, P, G))
+    cut = None
+    for (za, Pa, Ga), (zb, Pb_, Gb) in zip(slabs[:-1], slabs[1:]):
+        for A2, B2 in ((Pa, Pb_), (Ga, Gb)):
+            hh = mf.Manifold.hull_points(np.vstack([np.c_[A2, np.full(4, za)], np.c_[B2, np.full(4, zb)]]))
+            cut = hh if cut is None else cut + hh
+    band = _solid_only(band - cut)
+    _BEND['b'] = (band, keep)
+    _BEND['j'] = (xb, Y_ROOF_EDGE - sc, zc, float(np.ptp(bandP[:, 0])), th, sn - V_BAND_L)
+    return _BEND['b']
+def _v_leg_zone():
+    """Where the right leg piece is: everything out past the bend's start (x > V_BEND_X)."""
+    return mf.Manifold.cube([3000.0, 3000.0, 3000.0]).translate([V_BEND_X, -2000.0, 0])
+def _v_outer_mod(outer, both=True, legs=True):
+    """The visor's outer solid with its ends bent down into the legs (both ends, or the right one only). Past the bend's
+    start the visor's own front band is taken away (the bent band replaces it); legs=False leaves the bent band past
+    the bend's start out (that is the leg piece)."""
+    band, _ = _v_bend()
+    xb, yc, zc, dep, th, s_cut = _BEND['j']
+    big = 3000.0
+    def side(sg):
+        o_ = outer ^ (_v_leg_zone() if sg > 0 else _v_leg_zone().mirror([1.0, 0, 0]))
+        zone = mf.Manifold.cube([big, big, big]).translate([xb, Y_ROOF_EDGE - s_cut - big, 0])
+        if sg < 0: zone = zone.mirror([1.0, 0, 0])
+        o_ = o_ - zone
+        b_ = band if sg > 0 else band.mirror([1.0, 0, 0])
+        lz = _v_leg_zone() if sg > 0 else _v_leg_zone().mirror([1.0, 0, 0])
+        return o_ + (b_ if legs else b_ - lz)
+    mid = outer - _v_leg_zone() - _v_leg_zone().mirror([1.0, 0, 0])
+    out = mid + side(1.0)
+    out = out + (side(-1.0) if both else (outer ^ _v_leg_zone().mirror([1.0, 0, 0])))
+    return out
+V_TENON_L = 14.0                   # the leg's tenon reaches this far into its mortise in the end piece
 def visor_legs(outer):
-    """The legs as their own pieces (right, left), each shaped to fit up against the visor's end and glued on, with a
-    peg up into the end piece; and the hole for the right one's peg (left: mirrored)."""
-    lg = _v_pillar_leg()
-    if lg is None: return None
-    leg = _solid_only(lg - outer)
-    bb = leg.bounding_box()
-    hole = None
-    for z in np.arange(bb[5] - 6.0, bb[2] + 20.0, -2.0):   # the highest level with room for a peg in both
-        sp = _peg_spot(leg, outer, z)
-        if sp is not None:
-            peg = mf.Manifold.cylinder(V_PEG_UP + 6.0, V_PEG_R, V_PEG_R, 32).translate([float(sp[0]), float(sp[1]), z - 6.0])
-            leg = leg + peg
-            hole = mf.Manifold.cylinder(V_PEG_UP + 7.0, V_PEG_R + 0.25, V_PEG_R + 0.25, 32).translate([float(sp[0]), float(sp[1]), z - 6.0])
-            break
-    if hole is None: hole = mf.Manifold()
+    """The legs as their own pieces (right, left): the bent band from the bend's start on, joined to the end piece
+    across the band by a box tenon (on the leg) into a mortise (in the end piece), glued; and the right one's mortise
+    (left: mirrored)."""
+    band, _ = _v_bend()
+    xb, yc, zc, dep, th, s_cut = _BEND['j']
+    vis = _v_outer_mod(outer, both=False, legs=False)
+    leg = _solid_only((band ^ _v_leg_zone()) - vis)
+    if leg.volume() < 1.0: return None
+    tw, tt = 0.45*dep, max(0.45*th, 4.0)                  # across the band: front to back, thick
+    ten = mf.Manifold.cube([V_TENON_L + 2.0, tw, tt], True).translate([xb - V_TENON_L/2 + 1.0, yc, zc])
+    hole = mf.Manifold.cube([V_TENON_L + 1.0, tw + 0.5, tt + 0.5], True).translate([xb - (V_TENON_L + 1.0)/2 + 0.01, yc, zc])
+    leg = leg + ten
     return leg, leg.mirror([1.0, 0, 0]), hole
 def visor_preview():
     """For the 3D view, solid: the right half (x >= 0; the app mirrors it), or with the antenna slot the whole visor
     as (right, left) halves (shown as they are)."""
-    R_ = _v_sweep(_v_stations(0.0, V_XEND), 0)
-    lg = _v_pillar_leg()
-    if lg is not None: R_ = R_ + lg                       # (printed apart and glued on, shown in place)
+    V0 = _v_sweep(_v_stations(0.0, V_XEND), 0)
+    R_ = _v_outer_mod(V0, both=False) ^ mf.Manifold.cube([3000.0, 3000.0, 3000.0]).translate([0, -2000.0, 0])
     if not VISOR_ANTENNA: return _from_manifold(R_)
-    return _from_manifold(R_), _from_manifold(R_.mirror([1.0, 0, 0]) - _v_antenna())
+    vis = _v_outer_mod(V0, both=False, legs=False) ^ mf.Manifold.cube([3000.0, 3000.0, 3000.0]).translate([0, -2000.0, 0])
+    leg = R_ - vis                                         # the visor's own part, and the leg (printed apart, glued on)
+    L_ = (vis.mirror([1.0, 0, 0]) - _v_antenna()) + (leg.mirror([1.0, 0, 0]) - _v_mast(V_MAST_R) - _v_antenna_base())
+    return _from_manifold(R_), _from_manifold(L_)
 
 # ======================= printers =======================
 def _find_bambu():
@@ -1916,7 +1993,7 @@ if want_visor:
         sys.exit(f'Roof visor: could not split into pieces that fit the {PR_["name"]}')
     print(f'ROOF VISOR: {len(vp)} pieces across, {2*V_XEND:.0f} mm wide, reaching {VISOR_OUT:.0f} mm out past the roof\'s '
           f'front edge ({VISOR_DEPTH:.0f} mm front to back), joined by keyed sleeves; sits on the roof '
-          f'{V_SP - V_SR:.0f} mm deep (tape), a leg glued under each end piece, running down the A-pillar (tape)'
+          f'{V_SP - V_SR:.0f} mm deep (tape), the front band bending down each A-pillar into a leg (printed apart, glued to the end piece on a tenon; tape on the pillar)'
           + (', with a slot round the antenna on the driver side (piece 1)' if VISOR_ANTENNA else ''))
     for i, (P, info) in enumerate(vp):
         ov = 'no overhangs' if info['support'] < 50 else f'~{info["support"]/100:.0f} cm2 of short overhangs inside'
@@ -1926,7 +2003,7 @@ if want_visor:
         print(f'  middle coupler: {vc[1]["w"]:.0f} x {vc[1]["d"]:.0f} x {vc[1]["h"]:.0f} mm, {sup_text(vc[1])}')
     for nm, (P, info) in zip(('left (passenger)', 'right (driver, antenna side)'), vl):
         print(f'  leg, {nm}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}; '
-              f'glued up under the end piece, a peg locating it')
+              f'its tenon glued into a mortise in the end piece')
     per_wheel['VISOR'] = ([(f'Roof visor piece {i+1} of {len(vp)} (from the left)', P) for i, (P, _) in enumerate(vp)] +
                           ([('Roof visor middle coupler', vc[0])] if vc is not None else []) +
                           [(f'Roof visor leg {nm}', P) for nm, (P, _) in zip(('left', 'right'), vl)])

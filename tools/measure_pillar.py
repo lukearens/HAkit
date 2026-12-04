@@ -48,3 +48,21 @@ A = np.array(rows)
 np.save(os.path.join(SRC, 'pillar.npy'), A.astype(np.float32))
 for row in A[::3]:
     print('z %4.0f ridge x %.0f y %.0f   face from (%.0f, %.0f)' % (row[0], row[1], row[2], row[3], row[4]))
+
+# The antenna's base on the driver's (-x) A-pillar: the scan's points there that stand out more than 1 mm in front
+# of the right-hand pillar's face (mirrored). The driver's leg is pocketed round them (source/antenna_base.npy).
+def face_at(z):
+    fit = lambda col: np.polyval(np.polyfit(A[:, 0], A[:, col], 1), z)
+    F = np.array([[fit(3 + 2*k), fit(4 + 2*k)] for k in range(9)]); Rg = np.array([fit(1), fit(2)])
+    u = Rg - F[0]; u /= np.linalg.norm(u); n = np.array([u[1], -u[0]]); n = -n if n[0] < 0 else n
+    return Rg, n, max(float(np.max((F - Rg) @ n)), 0.0)
+B = np.load(os.path.join(SRC, 'body.npy')).astype(np.float64).reshape(-1, 3)
+Q = B[(B[:, 0] < -520) & (B[:, 0] > -640) & (B[:, 1] > -1260) & (B[:, 1] < -1060) & (B[:, 2] > 1420) & (B[:, 2] < 1555)]
+keep = []
+for p in Q:
+    Rg, n, d0 = face_at(p[2])
+    if (np.array([-p[0], p[1]]) - Rg) @ n - d0 > 1.0: keep.append(p)
+K = np.array(keep)
+np.save(os.path.join(SRC, 'antenna_base.npy'), K.astype(np.float32))
+print('antenna base: %d points, x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f' % (len(K), K[:, 0].min(), K[:, 0].max(),
+      K[:, 1].min(), K[:, 1].max(), K[:, 2].min(), K[:, 2].max()))

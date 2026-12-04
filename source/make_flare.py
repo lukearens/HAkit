@@ -73,6 +73,7 @@ VISOR_END_ANG = 30.0   # seen from above, the ends angle back and inwards from t
 VISOR_CORNER  = 80.0   # radius of the front corners, seen from above
 VISOR_POINT   = 10.0   # how much further forward the middle of the front edge reaches than its ends (a shallow
                        # point, seen from above; the front edge stays level seen from the front)
+VISOR_FLUTES  = 1      # the roof's ribs carried on over the top of the visor, fading out to the front (Hello Special)
 VISOR_ANTENNA = 1      # a slot round the antenna on the driver's (right-hand) A-pillar, through that end of the visor
 # --- wheels and tyres (stock HA3/HA4: 145R12 = 145/80R12 on 12 x 3.5 ET40, 4 x 100) ---
 TYRE_W        = 145.0  # tyre section width, mm (the 145 in 145/80R12)
@@ -1061,7 +1062,24 @@ def v_extra(x, s):
 def v_under(x, s, s_r):
     return v_lo(x, s) - v_extra(x, s)
 def v_top(x, s, s_r):
-    return v_lo(x, s) + v_thick(v_map(x, s), s_r)
+    return v_lo(x, s) + v_thick(v_map(x, s), s_r) + v_rib(x, s, s_r)
+# The flutes on top (like the Hello Special's): the roof's own ribs carried on over the visor from its back edge, fading
+# out towards the front. Measured from the scan: six ribs, ~6 mm high, ~20 mm flat on top with ~5 mm shoulders, ending
+# at the roof's front edge just where the visor's back edge sits.
+V_RIB_X = (80.0, 235.0, 382.0)     # rib centres (x, both sides)
+V_RIB_H = 5.0                      # height at the back edge
+V_RIB_W = (11.0, 19.0)             # full height out to this far from the centre, nothing past this
+V_RIB_RISE = 40.0                 # they rise out of the feathered back edge over this (the pieces still fit the P2S)
+V_RIB_FADE = (0.35, 0.8)           # full height to this share of the way from the back edge to the front, gone by this
+def v_rib(x, s, s_r):
+    if not VISOR_FLUTES: return 0.0
+    d = min(abs(abs(x) - c) for c in V_RIB_X)
+    b = float(smoothstep((V_RIB_W[1] - d)/(V_RIB_W[1] - V_RIB_W[0])))
+    if b <= 0: return 0.0
+    s = np.asarray(s, float); L = v_tip(x) - s_r
+    f = (s - s_r)/max(L, 1.0)
+    w = 1.0 - smoothstep((f - V_RIB_FADE[0])/(V_RIB_FADE[1] - V_RIB_FADE[0]))
+    return V_RIB_H*b*w*smoothstep((s - s_r)/V_RIB_RISE)
 V_NL, V_NR = 90, 10
 V_FEATHER = 120.0                                        # the back edge thickens over this length (the top keeps falling)
 V_NOSE = 5.0                                             # thickness at the very front edge
@@ -1168,6 +1186,8 @@ def visor_profile(x):
 def _v_stations(x0, x1):
     xf = min(V_XEND - V_CORNER, _leg_xa() - 60.0)          # finer towards the ends (rounded corners, the legs)
     xa = np.r_[np.arange(0.0, xf, 5.0), np.linspace(xf, V_XEND, int((V_XEND - xf)/2) + 1)]
+    if VISOR_FLUTES:                                       # fine across each rib's shoulders
+        xa = np.r_[xa, np.concatenate([np.arange(c - V_RIB_W[1] - 2.0, c + V_RIB_W[1] + 2.1, 1.5) for c in V_RIB_X])]
     xa = np.unique(np.r_[-xa, xa]); xa = xa[(xa > x0 + 0.5) & (xa < x1 - 0.5)]
     return np.r_[x0, xa, x1]
 def _v_sweep(xs, which):

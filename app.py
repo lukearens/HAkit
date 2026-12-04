@@ -134,6 +134,9 @@ GROUPS = [
         dict(name='VISOR_POINT', label='Point in the middle', unit='mm', kind='slider', default=10.0, min=0, max=60, step=1,
              help='How much further forward the middle of the front edge reaches than its ends: a shallow point, seen '
                   'from above. 0 = straight across.'),
+        dict(name='VISOR_FLUTES', label='Ribs on top', kind='toggle', default=1,
+             help="The roof's own ribs carried on over the top of the visor, fading out towards the front, like the "
+                  'Hello Special.'),
         dict(name='VISOR_ANTENNA', label='Antenna slot', kind='toggle', default=1,
              help="A slot round the antenna on the driver's (right-hand) A-pillar, through that end of the visor."),
     ]},

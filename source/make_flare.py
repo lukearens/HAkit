@@ -1379,9 +1379,9 @@ def visor_parts(n):
         hole = legs[2]
         parts[-1] = _solid_only(parts[-1] - hole); parts[0] = _solid_only(parts[0] - hole.mirror([1.0, 0, 0]))
     if VISOR_ANTENNA:
-        parts[0] = _solid_only(parts[0] - _v_antenna())
-        if legs is not None:                               # the slot notches the leg's back edge: drop the sliver behind it
-            bits = (legs[1] - _v_mast(V_MAST_R) - _v_antenna_base() - _v_antenna()).decompose()
+        if legs is not None:                               # the driver's leg: a channel round the mast (open to the
+                                                           # pillar, so it presses on over it) and a pocket for its base
+            bits = (legs[1] - _v_mast(V_MAST_R) - _v_antenna_base()).decompose()
             legs = (legs[0], max(bits, key=lambda m: m.volume()), legs[2])
     return parts, cuts, coupler, (legs[:2] if legs is not None else None)
 V_BEND_X = 495.0                   # the front band starts to bend down into the leg here (x)
@@ -1499,8 +1499,68 @@ def _v_bend():
         Q = section(sb)
         profs.append(np.c_[(Q[:, 0] - sc)*k, (Q[:, 1] - zc)*k])
         S3.append(es.copy()); W3.append(ez.copy())
+    # Down the pillar the leg sits flat on its face and reaches right out to its outer edge (the ridge): each section of
+    # the straight run is moved so its back is on the face (with the clearance the cut below leaves) and its outer side
+    # is at the ridge; the bend takes the first one's move, eased in from its middle, so the curve stays smooth.
+    def _move(i):
+        F, Rg, u, n, d0 = face(path[i][2])
+        Rg3, u3, n3 = np.r_[Rg, path[i][2]], np.r_[u, 0.0], np.r_[n, 0.0]
+        R_ = path[i] + profs[i][:, :1]*S3[i] + profs[i][:, 1:2]*W3[i]
+        dn = (d0 + 0.5) - float(np.min((R_ - Rg3) @ n3))
+        du = -1.0 - float(np.max((R_ - Rg3) @ u3))
+        return dn*n3 + du*u3
+    i_s = len(lead) + len(bez) - 1                          # where the straight run starts
+    m0 = _move(i_s)
+    moves = [m0*float(smoothstep((L[i] - 0.3*Lb)/(0.7*Lb))) if i < i_s else _move(i) for i in range(len(path))]
+    for i in range(len(path)): path[i] = path[i] + moves[i]
     band = _tris_to_manifold(Sweep3(path, np.array(S3), np.array(W3), profs, taper_ends=(False, False)).build(0, len(path) - 1))
     if band.volume() < 0: band = _tris_to_manifold(Sweep3(path, np.array(S3), np.array(W3), [q[::-1] for q in profs], taper_ends=(False, False)).build(0, len(path) - 1))
+    # Behind the band: the visor's end filled in down to the body, so the shelf runs on into the bend and the leg as one
+    # piece (no step where the bend starts, no gap over the roof's edge or the pillar's top). The hull of the visor's
+    # section at the bend's start and the bend's upper part, kept (seen from above) behind the band and inside a
+    # smooth curve that carries the visor's angled end on round to the pillar's outer edge (ridge), then down it;
+    # the cuts below sit it on the body.
+    oP, _ = visor_profile(xb)
+    pts = [np.c_[np.full(len(oP), xq), Y_ROOF_EDGE - oP[:, 0], oP[:, 1]] for xq in (xb - 1.0, xb + 3.0)]
+    for i in range(len(path)):
+        if L[i] <= 0.75*Lb: pts.append(path[i] + profs[i][:, :1]*S3[i] + profs[i][:, 1:2]*W3[i])
+    hull_ = mf.Manifold.hull_points(np.vstack(pts))
+    zt_, zb_ = 1545.0, V_LEG_FOOT_Z
+    _, RgT, _, _, _ = face(zt_); FB, RgB, _, _, _ = face(zb_)
+    sA = v_back(xb); mA = 1.0/np.tan(np.radians(VISOR_END_ANG)) if VISOR_END_ANG > 0.5 else 0.0
+    A2 = np.array([xb, sA]); B2 = np.array([RgT[0], Y_ROOF_EDGE - RgT[1]]); C2 = np.array([RgB[0], Y_ROOF_EDGE - RgB[1]])
+    dA = np.array([1.0, mA]); dA /= np.linalg.norm(dA); dB = C2 - B2; dB /= np.linalg.norm(dB)
+    hh_ = 0.5*float(np.linalg.norm(B2 - A2))
+    cur = [((1-t)**3)*A2 + 3*((1-t)**2)*t*(A2 + dA*hh_) + 3*(1-t)*t*t*(B2 - dB*hh_) + t**3*B2 for t in np.linspace(0, 1, 24)]
+    G2 = np.array([FB[0][0], Y_ROOF_EDGE - FB[0][1]])          # the glass edge at the foot: nothing in front of it
+    poly = np.array([[xb - 1.0, s_cut + 20.0], [xb - 1.0, sA]] + cur[1:] + [C2, G2])   # (overlapping the band)
+    polyW = np.c_[poly[:, 0], Y_ROOF_EDGE - poly[:, 1]]
+    if polyarea(polyW) < 0: polyW = polyW[::-1]
+    prism = mf.Manifold.extrude(mf.CrossSection([polyW], mf.FillRule.Positive), 500.0).translate([0, 0, 1350.0])
+    # ... and never above the band: its top is the visor's own top (behind the band) let down as far as the band's top
+    # has come down at each point round the bend, so the two meet flush
+    i_top = V_RING_U + V_RING_F + len(nose) + (V_RING_F - 1)   # (in each section: the band's back top corner)
+    s_top = np.linspace(s_r - 5.0, s_cut + 25.0, 60); z0 = float(zt(s_cut))
+    cx, cprof = [], []
+    for i in range(len(path)):
+        if L[i] > Lb: break
+        q = path[i] + profs[i][i_top, 0]*S3[i] + profs[i][i_top, 1]*W3[i]
+        if cx and q[0] <= cx[-1] + 0.2: continue
+        drop = z0 - float(q[2])
+        lo_ = zt(s_top) - drop
+        cx.append(float(q[0]))
+        cprof.append(np.vstack([np.c_[s_top, lo_], np.c_[s_top[::-1], np.full(len(s_top), z0 + 300.0)]]))
+    ceil_ = None
+    if len(cx) > 2:                                       # one smooth lofted surface (not facets)
+        cx[0] = min(cx[0], xb - 2.0)
+        P3c = np.c_[cx, np.full(len(cx), Y_ROOF_EDGE), np.zeros(len(cx))]
+        S3c = np.tile([0.0, -1.0, 0.0], (len(cx), 1)); W3c = np.tile([0.0, 0.0, 1.0], (len(cx), 1))
+        ceil_ = _tris_to_manifold(Sweep3(P3c, S3c, W3c, cprof, taper_ends=(False, False)).build(0, len(cx) - 1))
+        if ceil_.volume() < 0:
+            ceil_ = _tris_to_manifold(Sweep3(P3c, S3c, W3c, [c_[::-1] for c_ in cprof], taper_ends=(False, False)).build(0, len(cx) - 1))
+    fill = hull_ ^ prism
+    if ceil_ is not None: fill = fill - ceil_
+    band = band + fill
     # clear of the cab: the pillar's face and the windscreen (level slabs), and everything below the surface seen
     # from above (roof, glass, pillar top)
     slabs = []
@@ -1560,7 +1620,7 @@ def visor_preview():
     if not VISOR_ANTENNA: return _from_manifold(R_)
     vis = _v_outer_mod(V0, both=False, legs=False) ^ mf.Manifold.cube([3000.0, 3000.0, 3000.0]).translate([0, -2000.0, 0])
     leg = R_ - vis                                         # the visor's own part, and the leg (printed apart, glued on)
-    L_ = (vis.mirror([1.0, 0, 0]) - _v_antenna()) + (leg.mirror([1.0, 0, 0]) - _v_mast(V_MAST_R) - _v_antenna_base() - _v_antenna())
+    L_ = vis.mirror([1.0, 0, 0]) + (leg.mirror([1.0, 0, 0]) - _v_mast(V_MAST_R) - _v_antenna_base())
     return _from_manifold(R_), _from_manifold(L_)
 
 # ======================= printers =======================

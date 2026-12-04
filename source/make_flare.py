@@ -1244,6 +1244,76 @@ def visor_coupler(xc, L, A, B):
     c, B = _v_keys(xc, 1.0, L, c, B)
     c, A = _v_keys(xc, -1.0, L, c, A)
     return _solid_only(A), _solid_only(B), _solid_only(c)
+# The legs run on down the A-pillars' front faces (like the Hello Special's): a plate lying just off each pillar's
+# front face, leaning out with it, narrowing towards a rounded foot. Measured from the scan into pillar.npy
+# (tools/measure_pillar.py). They are part of the end pieces (which then need some tree support under the legs).
+_PIL = np.load(os.path.join(HERE, 'pillar.npy')).astype(float)
+V_PLEG_TOP = 1562.0                # the leg starts inside the visor's end
+V_PLEG_LEN = 150.0                 # ... and runs this far down the pillar (mm of height)
+V_PLEG_T = 7.0                     # plate thickness
+V_PLEG_W = (44.0, 24.0)            # width across the pillar's face: at the top, at the foot
+def _pillar_at(z):
+    """The pillar's front face at height z (right side): glass-edge point F0, ridge R (x, y), out of the measured rows
+    (straight-line fits, so it extends a little above and below what was measured)."""
+    zs = _PIL[:, 0]
+    fit = lambda col: np.polyval(np.polyfit(zs, _PIL[:, col], 1), z)
+    F = np.array([[fit(3 + 2*k), fit(4 + 2*k)] for k in range(9)])
+    return F
+def _v_pillar_leg():
+    """The right-hand leg down the A-pillar, as a manifold. Level slices, each convex, hulled pairwise: a plate on the
+    pillar's front face; near the top its front edge sweeps forward in a curve up into the visor's nose (the front band
+    carries on down into the leg), and above the visor's underside it rounds over inside the visor's end."""
+    if V_PLEG_LEN <= 0: return None
+    xe = V_XEND - 8.0
+    o, _ = visor_profile(xe)
+    nose = o[np.argmax(o[:, 0])]                              # the visor's front edge at its end (s, z)
+    band = o[o[:, 0] > nose[0] - 45.0]
+    z_u = float(band[:, 1].min())                             # the underside of the front band there
+    y_nose = Y_ROOF_EDGE - float(nose[0]) + 6.0
+    z0, z1 = V_PLEG_TOP, z_u - V_PLEG_LEN
+    zs = np.linspace(z0, z1, 60)
+    rings = []
+    for z in zs:
+        F = _pillar_at(z)
+        u = F[-1] - F[0]; L = float(np.linalg.norm(u)); u /= L
+        n = np.array([u[1], -u[0]])                           # outwards and forwards, off the face
+        if n[0] < 0: n = -n
+        d0 = float(np.max((F - F[0]) @ n)) + 1.0               # 1 mm clear of the face
+        t = min(max((z_u - z)/V_PLEG_LEN, 0.0), 1.0)
+        w = V_PLEG_W[0] + (V_PLEG_W[1] - V_PLEG_W[0])*t
+        e = max(t - 0.85, 0.0)/0.15                            # the foot rounds off over its last bit
+        sh = 1.0 - np.sqrt(max(1.0 - e*e, 0.0))
+        w_, th_ = w*(1 - 0.6*sh), V_PLEG_T*(1 - 0.5*sh)
+        c = F[0] + u*(0.5*L) + n*(d0 + V_PLEG_T/2)
+        cr = min(2.5, th_/2 - 0.1)
+        pts = []
+        for sa, sb in ((1, 1), (-1, 1), (-1, -1), (1, -1)):   # a rectangle with chamfered corners (convex)
+            for a_, b_ in ((sa*(w_/2), sb*(th_/2 - cr)), (sa*(w_/2 - cr), sb*(th_/2))):
+                pts.append(c + u*a_ + n*b_)
+        pts = np.array(pts)
+        R = max(float(pts[:, 1].min()) - y_nose, 0.0)           # how far forward the nose is from the leg
+        d = z_u - z                                            # a concave quarter-circle from the nose down
+        if R > 0:
+            Rz = 1.4*R
+            E = R if d <= 0 else (R*(1.0 - np.sqrt(max(1.0 - (1.0 - d/Rz)**2, 0.0))) if d < Rz else 0.0)
+            if E > 0.3:
+                fr = pts[np.argsort(pts[:, 1])[:4]].copy()      # the front edge, pushed forward
+                fr[:, 1] -= E
+                pts = np.vstack([pts, fr])
+        dz = max(z_u - z, 0.0)                                 # held within the visor's end at the top, then let out
+        pts[:, 0] = np.minimum(pts[:, 0], V_XEND - 3.0 + 40.0*(dz/50.0)**2)   # ... in a smooth curve onto the pillar
+        if z > z_u:                                            # above the underside: round over inside the end
+            ee = min((z - z_u)/max(z0 - z_u, 1.0), 1.0)
+            xin = V_XEND - 14.0
+            xo = pts[:, 0].max()
+            cap = xin + (max(xo, xin) - xin)*np.sqrt(max(1.0 - ee*ee, 0.0))
+            pts[:, 0] = np.minimum(pts[:, 0], cap)
+        rings.append(np.c_[pts, np.full(len(pts), z)])
+    leg = None
+    for A_, B_ in zip(rings[:-1], rings[1:]):
+        h = mf.Manifold.hull_points(np.vstack([A_, B_]))
+        leg = h if leg is None else leg + h
+    return leg
 def _v_antenna():
     """The slot round the antenna (driver's side, -x): round at the mast, open out through the end."""
     ax, as_, ar = V_ANT
@@ -1266,12 +1336,54 @@ def visor_parts(n):
             if JOINT_LEN > 0: parts[k - 1], parts[k], coupler = visor_coupler(cuts[k], JOINT_LEN, parts[k - 1], parts[k])
         else:
             parts[k - 1], parts[k] = visor_joint(cuts[k], JOINT_LEN, parts[k - 1], parts[k], 1.0 if k > n//2 else -1.0)
-    if VISOR_ANTENNA: parts[0] = _solid_only(parts[0] - _v_antenna())
-    return parts, cuts, coupler
+    legs = visor_legs(outer)
+    if legs is not None:                                   # a hole for each leg's peg, up into the end pieces
+        hole = legs[2]
+        parts[-1] = _solid_only(parts[-1] - hole); parts[0] = _solid_only(parts[0] - hole.mirror([1.0, 0, 0]))
+    if VISOR_ANTENNA:
+        parts[0] = _solid_only(parts[0] - _v_antenna())
+        if legs is not None:                               # the slot notches the leg's back edge: drop the sliver behind it
+            bits = (legs[1] - _v_antenna()).decompose()
+            legs = (legs[0], max(bits, key=lambda m: m.volume()), legs[2])
+    return parts, cuts, coupler, (legs[:2] if legs is not None else None)
+V_PEG_R = 3.0                      # the legs' locating pegs (glued up into the end pieces)
+V_PEG_UP = 10.0
+def _peg_spot(leg, outer, z):
+    """A spot (x, y) under the visor where a peg fits in both the leg (just below z) and the visor (above it)."""
+    a = leg.slice(z - 4.0).offset(-(V_PEG_R + 1.5), mf.JoinType.Round)
+    b = outer.slice(z + V_PEG_UP).offset(-(V_PEG_R + 2.0), mf.JoinType.Round)
+    c = a ^ b
+    if c.area() < 1.0: return None
+    return _inner_point(c, np.vstack([np.asarray(q) for q in c.to_polygons() if len(q)]).mean(0))
+def _inner_point(c, m):
+    """The point of cross-section c nearest m that is inside it."""
+    sq = mf.CrossSection.square([0.5, 0.5], True).translate(list(m))
+    if (c ^ sq).area() > 0.2: return m
+    P = np.vstack([np.asarray(q) for q in c.to_polygons() if len(q)])
+    return P[np.argmin(np.linalg.norm(P - m, axis=1))]
+def visor_legs(outer):
+    """The legs as their own pieces (right, left), each shaped to fit up against the visor's end and glued on, with a
+    peg up into the end piece; and the hole for the right one's peg (left: mirrored)."""
+    lg = _v_pillar_leg()
+    if lg is None: return None
+    leg = _solid_only(lg - outer)
+    bb = leg.bounding_box()
+    hole = None
+    for z in np.arange(bb[5] - 6.0, bb[2] + 20.0, -2.0):   # the highest level with room for a peg in both
+        sp = _peg_spot(leg, outer, z)
+        if sp is not None:
+            peg = mf.Manifold.cylinder(V_PEG_UP + 6.0, V_PEG_R, V_PEG_R, 32).translate([float(sp[0]), float(sp[1]), z - 6.0])
+            leg = leg + peg
+            hole = mf.Manifold.cylinder(V_PEG_UP + 7.0, V_PEG_R + 0.25, V_PEG_R + 0.25, 32).translate([float(sp[0]), float(sp[1]), z - 6.0])
+            break
+    if hole is None: hole = mf.Manifold()
+    return leg, leg.mirror([1.0, 0, 0]), hole
 def visor_preview():
     """For the 3D view, solid: the right half (x >= 0; the app mirrors it), or with the antenna slot the whole visor
     as (right, left) halves (shown as they are)."""
     R_ = _v_sweep(_v_stations(0.0, V_XEND), 0)
+    lg = _v_pillar_leg()
+    if lg is not None: R_ = R_ + lg                       # (printed apart and glued on, shown in place)
     if not VISOR_ANTENNA: return _from_manifold(R_)
     return _from_manifold(R_), _from_manifold(R_.mirror([1.0, 0, 0]) - _v_antenna())
 
@@ -1794,16 +1906,17 @@ if want_visor:
                  f'{PR_["name"]} plate - make "Front to back" smaller')
     for n in range(max(2, int(np.ceil(2*V_XEND/(FIT_H - JOINT_LEN - 10)))), 16):
         if n % 2: continue
-        parts, vcuts, coupler = visor_parts(n)
+        parts, vcuts, coupler, vlegs = visor_parts(n)
         ends = ([1.0, 0, 0], [-1.0, 0, 0])                 # standing on a cut end: no supports
         vp = [orient(_from_manifold(m), ends) for m in parts]
         vc = orient(_from_manifold(coupler), ends) if coupler is not None else None
-        if all(P is not None for P, _ in vp) and (vc is None or vc[0] is not None): break
+        vl = [orient(_from_manifold(m)) for m in vlegs] if vlegs is not None else []
+        if all(P is not None for P, _ in vp + vl) and (vc is None or vc[0] is not None): break
     else:
         sys.exit(f'Roof visor: could not split into pieces that fit the {PR_["name"]}')
     print(f'ROOF VISOR: {len(vp)} pieces across, {2*V_XEND:.0f} mm wide, reaching {VISOR_OUT:.0f} mm out past the roof\'s '
           f'front edge ({VISOR_DEPTH:.0f} mm front to back), joined by keyed sleeves; sits on the roof '
-          f'{V_SP - V_SR:.0f} mm deep (tape), the end pieces curving down into a leg onto each A-pillar (tape)'
+          f'{V_SP - V_SR:.0f} mm deep (tape), a leg glued under each end piece, running down the A-pillar (tape)'
           + (', with a slot round the antenna on the driver side (piece 1)' if VISOR_ANTENNA else ''))
     for i, (P, info) in enumerate(vp):
         ov = 'no overhangs' if info['support'] < 50 else f'~{info["support"]/100:.0f} cm2 of short overhangs inside'
@@ -1811,8 +1924,12 @@ if want_visor:
               f'(the sleeve base is a 45-degree step of 0.25 mm ledges; the ends close off solid)')
     if vc is not None:
         print(f'  middle coupler: {vc[1]["w"]:.0f} x {vc[1]["d"]:.0f} x {vc[1]["h"]:.0f} mm, {sup_text(vc[1])}')
+    for nm, (P, info) in zip(('left (passenger)', 'right (driver, antenna side)'), vl):
+        print(f'  leg, {nm}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}; '
+              f'glued up under the end piece, a peg locating it')
     per_wheel['VISOR'] = ([(f'Roof visor piece {i+1} of {len(vp)} (from the left)', P) for i, (P, _) in enumerate(vp)] +
-                          ([('Roof visor middle coupler', vc[0])] if vc is not None else []))
+                          ([('Roof visor middle coupler', vc[0])] if vc is not None else []) +
+                          [(f'Roof visor leg {nm}', P) for nm, (P, _) in zip(('left', 'right'), vl)])
 
 # ======================= plate layout =======================
 import subprocess, shutil, tempfile, zipfile, uuid, datetime

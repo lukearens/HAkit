@@ -342,38 +342,6 @@ const viewer = (() => {
   const seamMat = new THREE.LineBasicMaterial({ color: 0xff5a1f });
   function showSeams(on) { seamGroup.visible = !!on; }
 
-  // The scan's windows and side mirrors (measured from body.npy; x is the distance out from the middle), drawn glossy
-  // black per pixel in the body's shader, so the edges are clean lines however the scan's triangles run.
-  bodyMat.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vScan;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvScan = position;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>
-varying vec3 vScan;
-float scanGlass(vec3 p) {
-  float x = abs(p.x), y = p.y, z = p.z;
-  // windscreen: one leaning surface from y -1120 at the top (z 1575) to -1475 at the bottom (z 1100), inside the pillars
-  if (x < 545.0 && z > 1095.0 && z < 1568.0 && abs(y - (-1120.0 - (1575.0 - z) * 0.747)) < 22.0) return 1.0;
-  // door windows: inset from the door skin, leaning in towards the top (x 642 at z 1162 to 560 at z 1512)
-  if (y < -555.0 && z > 1110.0 && z < 1550.0 && abs(x - (560.0 + (1512.0 - z) * 0.234)) < 10.0
-      && y > -1145.0 - (1500.0 - z) * 0.55) return 1.0;   // ... and behind the A-pillar
-  // rear window: recessed into the back of the cab
-  if (y > -382.0 && y < -318.0) {
-    vec2 q = abs(vec2(x, z - 1365.0)) - vec2(460.0 - 45.0, 155.0 - 45.0);
-    if (length(max(q, 0.0)) < 45.0) return 1.0;               // rounded rectangle, corners r 45
-  }
-  // side mirror heads: out past the door skin (~680) at mirror height
-  if (x > 690.0 && z > 1015.0 && z < 1260.0 && y > -1335.0 && y < -1180.0) return 1.0;
-  return 0.0;
-}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-float glassHere = scanGlass(vScan);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.014, 0.018), glassHere);`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.06, glassHere);`);
-  };
-
   function setBody(buf) {
     const dv = new DataView(buf);
     const nv = dv.getUint32(0, true), ni = dv.getUint32(4, true);
@@ -414,7 +382,7 @@ roughnessFactor = mix(roughnessFactor, 0.06, glassHere);`);
   function applyPaint() {
     if (!body) return;
     const col = body.geometry.attributes.color;
-    const P = new THREE.Color(paint), TY = new THREE.Color('#151618'), RIM = new THREE.Color('#b8bcc2'), UN = new THREE.Color('#26282c');
+    const P = new THREE.Color(paint), TY = new THREE.Color('#151618'), RIM = new THREE.Color('#1b1c1f'), UN = new THREE.Color('#26282c');
     const C = [P, TY, RIM, UN];
     for (let i = 0; i < bodyRegion.length; i++) { const c = C[bodyRegion[i]]; col.setXYZ(i, c.r, c.g, c.b); }
     col.needsUpdate = true;
@@ -432,7 +400,7 @@ roughnessFactor = mix(roughnessFactor, 0.06, glassHere);`);
   // wheels and tyres, built from the fitment numbers
   // two-sided, so no face of the tyres and wheels can be seen through from either side
   const tyreMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
-  const rimMat = new THREE.MeshPhysicalMaterial({ color: 0xc9ccd1, roughness: 0.28, metalness: 0.85, clearcoat: 0.3, side: THREE.DoubleSide });
+  const rimMat = new THREE.MeshPhysicalMaterial({ color: 0x161719, roughness: 0.38, metalness: 0.4, clearcoat: 0.5, side: THREE.DoubleSide });
   const hubMat = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.6, metalness: 0.4, side: THREE.DoubleSide });
   const wheelGroup = new THREE.Group();
   scene.add(wheelGroup);

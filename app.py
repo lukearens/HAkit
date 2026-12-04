@@ -57,9 +57,9 @@ GROUPS = [
      'rear flares and bumper lip. Drag the handles in the cross-section to shape the face.', 'controls': [
         dict(name='FLARE_OUT', label='Stands out', unit='mm', kind='slider', default=45.0, min=20, max=100, step=1,
              help='How far the flares and lip stand off the body.'),
-        dict(name='END_ROUND', label='Round off the ends', unit='mm', kind='slider', default=100.0, min=0, max=200, step=5,
-             help='Where the rear legs and the back of each front flare are cut off square, the lip curves in to the '
-                  'body over this length, rounding off the outer corner. 0 = a square corner.'),
+        dict(name='END_ROUND', label='Taper the ends', unit='mm', kind='slider', default=100.0, min=0, max=200, step=5,
+             help='Where the rear legs and the back of each front flare are cut off, the lip tapers in towards the '
+                  'body in a straight line over this length. 0 = a square corner.'),
         dict(name='LEAN_IN', label='Lean in lower down', unit='°', kind='slider', default=5.0, min=0, max=15, step=0.5,
              help='Seen from the front, the flares\' outer edge leans in towards the body lower down, by this angle '
                   'from vertical. They stand out the full amount at the top. 0 = straight up and down.'),
@@ -134,10 +134,14 @@ GROUPS = [
         dict(name='VISOR_POINT', label='Point in the middle', unit='mm', kind='slider', default=10.0, min=0, max=60, step=1,
              help='How much further forward the middle of the front edge reaches than its ends: a shallow point, seen '
                   'from above. 0 = straight across.'),
+        dict(name='VISOR_ANTENNA', label='Antenna slot', kind='toggle', default=1,
+             help="A slot round the antenna on the driver's (right-hand) A-pillar, through that end of the visor."),
     ]},
     {'id': 'mount', 'title': 'Mounting', 'icon': 'mount', 'controls': [
-        dict(name='HOLES_PER_SEG', label='Clips per piece', unit='', kind='slider', default=2, min=0, max=4, step=1,
-             help='Push-in trim clips through the hidden mounting foot of each printed piece, plus tape (0 = tape only).'),
+        dict(name='CLIP_SPACING', label='Clip spacing', unit='mm', kind='slider', default=70.0, min=0, max=400, step=10,
+             help='Push-in trim clips through the hidden mounting foot, plus tape. They are spread evenly along each '
+                  'mounted piece (the front flare cab part and door part, the rear flare, the lip), not per printed '
+                  'piece, about this far apart. 0 = tape only.'),
         dict(name='MOUNT_TAB', label='Mounting tab length', unit='mm', kind='slider', default=40.0, min=20, max=55, step=1,
              help='How wide the hidden tab under each flare is, from the edge of the face in towards the wheel opening. '
                   'The clips go through it; a longer tab gives more tape area. It never reaches past the edge of the body.'),
@@ -279,7 +283,7 @@ def mesh(values):
             return None, err
         z = np.load(path)
         parts, blobs, off = [], [], 0
-        for k in ('front', 'rear', 'lip', 'visor', 'seams'):
+        for k in ('front', 'rear', 'lip', 'visor', 'one_visor_r', 'one_visor_l', 'seams'):
             if k in z.files:
                 a = np.ascontiguousarray(z[k].reshape(-1), np.float32)
                 parts.append({'name': k, 'offset': off, 'count': int(a.size)})

@@ -524,7 +524,7 @@ roughnessFactor = mix(roughnessFactor, 0.06, glassHere);`);
       let g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
       g = toCreasedNormals(g, (32 * Math.PI) / 180);
-      for (const side of [1, -1]) {
+      for (const side of name.startsWith('one_') ? [1] : [1, -1]) {   // one_*: shown as it is (not mirrored)
         const m = new THREE.Mesh(g, flareMat);
         m.scale.x = side;
         m.castShadow = true; m.receiveShadow = true;

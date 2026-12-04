@@ -17,8 +17,8 @@ OUT = os.path.abspath(_pos[0]) if _pos else os.path.dirname(HERE)
 # ======================= settings (mm unless noted) =======================
 # --- shared ---
 FLARE_OUT     = 45.0   # how far both front and rear flares stand out from the body side
-END_ROUND     = 100.0  # the square-cut ends (rear legs, the front flare's back end) have the lip's outer corner rounded
-                       #     off over this length: the lip curves in to the body at the end (mm; 0 = square corner)
+END_ROUND     = 100.0  # the square-cut ends (rear legs, the front flare's back end) taper in over this length: the
+                       #     lip comes in towards the body in a straight line to the end (mm; 0 = square corner)
 LEAN_IN       = 5.0    # seen from the front, the flares' outer edge leans in towards the body lower down, by this
                        #     angle from vertical (degrees; 0 = straight up and down). They stand out FLARE_OUT at the top
 THK           = 3.0    # wall thickness
@@ -32,7 +32,9 @@ FACE_C2       = 0.0    # curve handle near the lip
 FACE_U1       = 0.333  # where the handles sit along the face (0 = body, 1 = lip); set by dragging in the window
 FACE_U2       = 0.667
 REACH_IN      = 10.0   # how far the lip hangs into the wheel opening (min 5)
-HOLES_PER_SEG = 2      # clips / bolts per printed piece
+CLIP_SPACING  = 70.0   # push-in clips spread evenly along each mounted piece (front: the cab part and the door part;
+                       #     the rear flare; the lip) about this far apart (mm; 0 = tape only)
+HOLES_PER_SEG = 2      # no longer used (was: clips per printed piece)
 MOUNT_TAB     = 40.0   # width of the hidden mounting tab (foot) under each flare, from the face's edge on the body
                        #     in towards the opening (never past the body's edge); the clips go through it
 JOINT_LEN     = 20.0   # print joints: one piece has a sleeve this long that slides inside the next one's shell, with
@@ -71,6 +73,7 @@ VISOR_END_ANG = 30.0   # seen from above, the ends angle back and inwards from t
 VISOR_CORNER  = 80.0   # radius of the front corners, seen from above
 VISOR_POINT   = 10.0   # how much further forward the middle of the front edge reaches than its ends (a shallow
                        # point, seen from above; the front edge stays level seen from the front)
+VISOR_ANTENNA = 1      # a slot round the antenna on the driver's (right-hand) A-pillar, through that end of the visor
 # --- wheels and tyres (stock HA3/HA4: 145R12 = 145/80R12 on 12 x 3.5 ET40, 4 x 100) ---
 TYRE_W        = 145.0  # tyre section width, mm (the 145 in 145/80R12)
 TYRE_AR       = 80.0   # aspect ratio, % (the 80 in 145/80R12)
@@ -390,17 +393,22 @@ def fp(f, sb=None, sm=0.0):
     return _fp_cache[key]
 CLIPS = {}            # id(profile) -> (where its clip hole goes across the foot, whether a clip head fits there)
 def end_round(d):
-    """How far the flare may stand out at d mm (along the flare) from a square-cut end: the lip's outer corner there is
-    rounded off (END_ROUND), a quarter ellipse from the full stand-out END_ROUND mm up down to the end."""
+    """How far the flare may stand out at d mm (along the flare) from a square-cut end: over END_ROUND mm it tapers in a
+    straight line (softly blended at the top) from the full stand-out down to the least the lip allows, at the cut."""
     if END_ROUND <= 0 or d >= END_ROUND: return np.inf
-    return FLARE_OUT*np.sqrt(max(0.0, 1.0 - ((END_ROUND - max(d, 0.0))/END_ROUND)**2))
+    lo = _FO_MIN + 4.0                          # the least it can stand out (the lip's round): reached right at the cut,
+    t = max(d, 0.0)/END_ROUND; bl = 0.4                  # a straight taper, blended softly into full height at the top
+    k = 1.0/(1.0 - bl/2)
+    f = k*t if t <= 1.0 - bl else 1.0 - k*(1.0 - t)**2/(2*bl)
+    return lo + (FLARE_OUT - lo)*f                       # ... down to the least, right at the cut (no stub)
 def end_sb(sb, d):
     """Footprint on the body at d mm from a square-cut end: it shrinks with the rounded-off stand-out (END_ROUND), so
     the tip closes in to a small rounded nose instead of ending as a low, wide wedge on the body."""
     c = end_round(d)
     if not np.isfinite(c): return sb
     sb_min = max(-REACH_IN + 2*face_shape.lip_radius(THK) + 6.0, 8.0)
-    return min(sb, sb_min + (c/FLARE_OUT)*(sb - sb_min))
+    lo = _FO_MIN + 4.0
+    return min(sb, sb_min + max(c - lo, 0.0)/(FLARE_OUT - lo)*(sb - sb_min))
 def end_dist(arc, z, zc, from_start):
     """Distance along the flare from where it is cut off level at zc (negative past the cut), from one end."""
     up = np.where(z >= zc)[0]
@@ -521,29 +529,36 @@ def hole_patch(sw, hole, rings, i0):
 
 
 NSF = len(CF)
-def spots(cuts, per, sw, margin, ok, lead=0.0):
-    """Evenly spread fixing positions per piece, only on stations allowed by ok (bool per station:
-    full size, clear of the door line), kept margin mm away from the piece ends."""
+def spots(cuts, sw, margin, ok, lead=0.0):
+    """Fixing positions spread evenly along the whole mounted piece (cuts[0] .. cuts[-1]), not per printed piece: only on
+    stations allowed by ok (full size, room for a clip head), kept margin mm from every cut and the piece's ends, and
+    clear of the joint sleeve that comes in after each cut (lead)."""
+    if CLIP_SPACING <= 0: return []
+    a0, a1 = cuts[0], cuts[-1]
+    arc = sw.arc
+    allow = np.zeros(len(arc), bool)
+    for i in range(a0, a1 + 1):
+        if not ok[i] or arc[i] - arc[a0] < margin or arc[a1] - arc[i] < margin: continue
+        if any(-margin < arc[i] - arc[c] < margin + lead for c in cuts[1:-1]): continue
+        allow[i] = True
+    idx = np.where(allow)[0]
+    if not len(idx): return []
+    # length along the piece where a clip may go, counted only over allowed stretches
+    seg = np.r_[0.0, np.where(allow[idx[1:]] & (np.diff(idx) == 1), np.diff(arc[idx]), 0.0)]
+    u = np.cumsum(seg); L = float(u[-1])
+    n = max(1, int(round(L/CLIP_SPACING)))
     res = []
-    for k in range(len(cuts)-1):
-        a_, b_ = cuts[k], cuts[k+1]
-        m0 = margin + (lead if k > 0 else 0.0)      # the next piece's sleeve comes in at this end: clips clear of it
-        idx = [i for i in range(a_, b_+1) if ok[i] and sw.arc[i] - sw.arc[a_] >= m0 and sw.arc[b_] - sw.arc[i] >= margin]
-        if not idx or per <= 0: continue
-        lo, hi = idx[0], idx[-1]
-        for q in range(per):
-            ic = int(round(lo + (hi - lo)*(q + 0.5)/per))
-            ic = min(idx, key=lambda i: abs(i - ic))
-            if res and sw.arc[ic] - sw.arc[res[-1]] < 2*margin: continue
-            res.append(ic)
+    for q in range(n):
+        ic = int(idx[int(np.argmin(np.abs(u - (q + 0.5)*L/n)))])
+        if res and arc[ic] - arc[res[-1]] < 2*margin: continue
+        res.append(ic)
     return res
 POCKETS = {}      # sweep name -> stations with a clip hole in the foot
 def pocket_choice(name, sw, ok):
     """Where the fixings go for these cuts; they are cut in after each piece is built."""
     def fn(cuts):
         POCKETS[name] = []
-        if HOLES_PER_SEG > 0:
-            POCKETS[name] = spots(cuts, HOLES_PER_SEG, sw, HOLE_D/2 + 10, ok, lead=max(JOINT_LEN - 6.0, 0.0))
+        POCKETS[name] = spots(cuts, sw, HOLE_D/2 + 10, ok, lead=max(JOINT_LEN - 6.0, 0.0))
         return []
     return fn
 
@@ -955,6 +970,8 @@ V_FIN_T = 14.0                     # the roll down at the ends is held level ove
 # (no separate end plate). Seen from the front the leg grows out of the underside at V_LEG_K (<= 1: 45 degrees, so the
 # end piece still prints standing on its inner end without supports) and reaches the roof V_LEG_FOOT mm from the end.
 V_LEG_K = 0.6
+V_END_R = 6.0                      # the end face's edges are rounded over this much
+V_ANT = (560.0, 8.0, 11.0)         # the antenna on the driver's (right, -x) A-pillar: |x|, s of its mast, slot radius
 V_HOLLOW_X = V_XEND - 50.0         # the hollow closes off from here out (the end is solid, the corners print cleanly)
 V_LEG_FOOT = 16.0
 V_LEG_S = (-70.0, 0.0, 40.0, 110.0)  # seen from the side: underside starts to sag, foot from .. to, back up by (s, mm)
@@ -1074,11 +1091,29 @@ def v_leg(x, s, lo):
     for xp in np.r_[np.arange(x0 - 60.0, xa, 2.0), xa]:
         t = xp - x0
         ramp = V_LEG_K*0.5*(t + np.sqrt(t*t + 15.0**2))            # a soft start, then V_LEG_K
-        p_, q_ = v_lo(xp, s) - v_extra(xp, s) - ramp, roof_z(xp, ys) + 0.5
+        rz = np.mean([roof_z(xp, ys + o) for o in (-10.0, -5.0, 0.0, 5.0, 10.0)], axis=0)   # the roof, its ridges smoothed
+        p_, q_ = v_lo(xp, s) - v_extra(xp, s) - ramp, rz + 0.5
         z = 0.5*(p_ + q_ + np.sqrt((p_ - q_)**2 + 36.0))            # no lower than the roof (smooth max)
-        zb = z if zb is None else np.maximum(z, zb - V_LEG_K*(xp - xp_))
+        if zb is None: zb = z
+        else:
+            b_ = zb - V_LEG_K*(xp - xp_); zb = 0.5*(z + b_ + np.sqrt((z - b_)**2 + 4.0))     # smooth max: no creases
         xp_ = xp
     return np.maximum(lo - zb, 0.0)*w
+def _v_shrink(P, r):
+    """The closed outline P moved in by r (exact offset), resampled to the same points spread the same way along it,
+    so the sweep stays smooth."""
+    if r <= 1e-3: return P
+    a0 = polyarea(P)
+    Q = max(mf.CrossSection([P], mf.FillRule.EvenOdd).offset(-r, mf.JoinType.Round, 2.0, 16).to_polygons(),
+            key=lambda q: abs(polyarea(np.asarray(q))))
+    Q = np.asarray(Q, float)
+    if np.sign(polyarea(Q)) != np.sign(a0): Q = Q[::-1]
+    Q = np.roll(Q, -int(np.argmin(np.linalg.norm(Q - P[0], axis=1))), axis=0)
+    def tpar(R_):
+        R2 = np.vstack([R_, R_[:1]]); L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(R2, axis=0), axis=1))]
+        return R2, L/L[-1]
+    Q2, tq = tpar(Q); _, tp = tpar(P)
+    return np.c_[np.interp(tp[:-1], tq, Q2[:, 0]), np.interp(tp[:-1], tq, Q2[:, 1])]
 def visor_profile(x):
     """(outer, inner) cross-sections at x, in (s, z): s mm forward of the roof's front edge, z height."""
     s_t, s_r = v_tip(x), v_back(x)
@@ -1094,6 +1129,9 @@ def visor_profile(x):
     nose = cap(np.r_[s[-1], lo[-1]], np.r_[s[-1], up[-1]], 1.0)
     tail = cap(np.r_[s[0], lo[0]], np.r_[s[0], up[0]], -1.0)[::-1]
     outer = np.vstack([np.c_[s, lo], nose, np.c_[s, up][::-1], tail])
+    e = abs(x) - (V_XEND - V_END_R)
+    if e > 0:                                            # the end face's edges round over (a quarter circle)
+        outer = _v_shrink(outer, V_END_R - np.sqrt(max(V_END_R**2 - min(e, V_END_R)**2, 0.0)))
     su = np.gradient(up, s)
     il, iu = lo0 + THK, up - THK*np.sqrt(1 + su**2)      # the hollow stays in the shelf (the leg is solid)
     room = np.where(T >= 2*THK + 2.0)[0]                 # the hollow: where there is room inside
@@ -1206,6 +1244,12 @@ def visor_coupler(xc, L, A, B):
     c, B = _v_keys(xc, 1.0, L, c, B)
     c, A = _v_keys(xc, -1.0, L, c, A)
     return _solid_only(A), _solid_only(B), _solid_only(c)
+def _v_antenna():
+    """The slot round the antenna (driver's side, -x): round at the mast, open out through the end."""
+    ax, as_, ar = V_ANT
+    c = mf.CrossSection.circle(ar, 48)
+    sl = (c.translate([-ax, Y_ROOF_EDGE - as_]) + c.translate([-V_XEND - 40.0, Y_ROOF_EDGE - as_])).hull()
+    return mf.Manifold.extrude(sl, 600.0).translate([0, 0, 1300.0])
 def visor_parts(n):
     """The visor in n pieces (n even, left to right), each with its sleeves and keys, as manifolds, and the middle
     joint's loose coupler. The end pieces carry the legs. The sleeves point outwards, so every piece stands on a plain
@@ -1222,10 +1266,14 @@ def visor_parts(n):
             if JOINT_LEN > 0: parts[k - 1], parts[k], coupler = visor_coupler(cuts[k], JOINT_LEN, parts[k - 1], parts[k])
         else:
             parts[k - 1], parts[k] = visor_joint(cuts[k], JOINT_LEN, parts[k - 1], parts[k], 1.0 if k > n//2 else -1.0)
+    if VISOR_ANTENNA: parts[0] = _solid_only(parts[0] - _v_antenna())
     return parts, cuts, coupler
 def visor_preview():
-    """The right half (x >= 0) for the 3D view: shelf and leg, solid."""
-    return _from_manifold(_v_sweep(_v_stations(0.0, V_XEND), 0))
+    """For the 3D view, solid: the right half (x >= 0; the app mirrors it), or with the antenna slot the whole visor
+    as (right, left) halves (shown as they are)."""
+    R_ = _v_sweep(_v_stations(0.0, V_XEND), 0)
+    if not VISOR_ANTENNA: return _from_manifold(R_)
+    return _from_manifold(R_), _from_manifold(R_.mirror([1.0, 0, 0]) - _v_antenna())
 
 # ======================= printers =======================
 def _find_bambu():
@@ -1602,7 +1650,9 @@ if MESH_OUT:
         pocket_choice('lip', lip, lip_ok)(preview_cuts(lip, 0, NSL - 1))
         out_['lip'] = lip_post(lip.build(0, NSL - 1), 0, NSL - 1).astype(np.float32)
     if VISOR:
-        out_['visor'] = visor_preview().astype(np.float32)
+        vp_ = visor_preview()
+        if VISOR_ANTENNA: out_['one_visor_r'], out_['one_visor_l'] = vp_[0].astype(np.float32), vp_[1].astype(np.float32)
+        else: out_['visor'] = vp_.astype(np.float32)
     # where the printed pieces join: a loop round the outside at each joint (right-hand side; the app mirrors it)
     def _loop(R_):
         R_ = np.asarray(R_, float); c = R_.mean(0); d = R_ - c
@@ -1753,7 +1803,8 @@ if want_visor:
         sys.exit(f'Roof visor: could not split into pieces that fit the {PR_["name"]}')
     print(f'ROOF VISOR: {len(vp)} pieces across, {2*V_XEND:.0f} mm wide, reaching {VISOR_OUT:.0f} mm out past the roof\'s '
           f'front edge ({VISOR_DEPTH:.0f} mm front to back), joined by keyed sleeves; sits on the roof '
-          f'{V_SP - V_SR:.0f} mm deep (tape), the end pieces curving down into a leg onto each A-pillar (tape)')
+          f'{V_SP - V_SR:.0f} mm deep (tape), the end pieces curving down into a leg onto each A-pillar (tape)'
+          + (', with a slot round the antenna on the driver side (piece 1)' if VISOR_ANTENNA else ''))
     for i, (P, info) in enumerate(vp):
         ov = 'no overhangs' if info['support'] < 50 else f'~{info["support"]/100:.0f} cm2 of short overhangs inside'
         print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, standing on end, {ov} '

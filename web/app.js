@@ -356,7 +356,8 @@ float scanGlass(vec3 p) {
   // windscreen: one leaning surface from y -1120 at the top (z 1575) to -1475 at the bottom (z 1100), inside the pillars
   if (x < 545.0 && z > 1095.0 && z < 1568.0 && abs(y - (-1120.0 - (1575.0 - z) * 0.747)) < 22.0) return 1.0;
   // door windows: inset from the door skin, leaning in towards the top (x 642 at z 1162 to 560 at z 1512)
-  if (y > -1190.0 && y < -555.0 && z > 1110.0 && z < 1550.0 && abs(x - (560.0 + (1512.0 - z) * 0.234)) < 10.0) return 1.0;
+  if (y < -555.0 && z > 1110.0 && z < 1550.0 && abs(x - (560.0 + (1512.0 - z) * 0.234)) < 10.0
+      && y > -1145.0 - (1500.0 - z) * 0.55) return 1.0;   // ... and behind the A-pillar
   // rear window: recessed into the back of the cab
   if (y > -382.0 && y < -318.0) {
     vec2 q = abs(vec2(x, z - 1365.0)) - vec2(460.0 - 45.0, 155.0 - 45.0);

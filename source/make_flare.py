@@ -937,9 +937,9 @@ def lip_post(T, a, b):
 # slopes down at VISOR_SLOPE, runs on forward at that slope and turns up a little at its front edge (VISOR_KICK).
 # Seen from above the front edge comes to a shallow point in the middle (VISOR_POINT), with rounded corners; seen from
 # the front it is level, and out at the ends the whole shelf rolls down with the roof's rounded side edges. Hollow
-# inside (THK skins). At each end a plate carries the shelf's end shape down into a leg onto the top of the A-pillar.
-# The shelf prints in pieces standing on end (no supports), joined by keyed sleeves; the end plates print flat and
-# plug into the shelf's hollow ends.
+# inside (THK skins). At each end the underside sags down into a leg onto the top of the A-pillar.
+# The visor prints in pieces standing on end (no supports), joined by keyed sleeves; the end pieces curve down into
+# the legs.
 # The roof was measured from the scan into roof.npy (tools/measure_roof.py).
 _RF = np.load(os.path.join(HERE, 'roof.npy')).astype(float)
 RXS, RYS, RH = _RF[1:, 0], _RF[0, 1:], _RF[1:, 1:]
@@ -950,8 +950,14 @@ def roof_z(x, y):
     return np.interp(y, RYS, (1 - u)*RH[i] + u*RH[i + 1])
 V_XREF = 300.0                     # the roof is measured for the shelf's shape here (it is flat across, bar a little camber)
 V_XEND = 570.0                     # the shelf's ends (over the A-pillars)
-V_FIN_T = 14.0                     # end plate (fin) thickness
-V_END_R = 4.8                      # its edges are rounded over this much (plate = core + R + R*sqrt 2 bevel side)
+V_FIN_T = 14.0                     # the roll down at the ends is held level over this last bit
+# The ends: the shelf's underside sags down into a leg onto the top of the A-pillar, all one smooth piece with the shelf
+# (no separate end plate). Seen from the front the leg grows out of the underside at V_LEG_K (<= 1: 45 degrees, so the
+# end piece still prints standing on its inner end without supports) and reaches the roof V_LEG_FOOT mm from the end.
+V_LEG_K = 0.6
+V_HOLLOW_X = V_XEND - 50.0         # the hollow closes off from here out (the end is solid, the corners print cleanly)
+V_LEG_FOOT = 16.0
+V_LEG_S = (-70.0, 0.0, 40.0, 110.0)  # seen from the side: underside starts to sag, foot from .. to, back up by (s, mm)
 V_TAIL = 4.0                       # thickness of the rear edge (it feathers onto the roof)
 V_KICK_LEN = 90.0
 _vs = np.arange(-400.0, 200.0, 1.0)
@@ -995,7 +1001,9 @@ _rd = np.array([np.mean(roof_z(x_, Y_ROOF_EDGE - _rs)) for x_ in _rx]) - float(n
 _rd = _rd - V_CAMB*(_rx**2 - V_XREF**2)                   # what the camber doesn't already cover
 _rd[_rx < V_XREF] = 0.0
 _rd = np.convolve(np.pad(_rd, 6, mode='edge'), np.ones(13)/13.0, mode='same')[6:-6]
-_rsl = np.clip(-np.diff(_rd)/np.diff(_rx), 0.0, 1.0)      # how fast it falls (1 = 45 degrees)
+_rxm = 0.5*(_rx[1:] + _rx[:-1])
+_rsl = np.clip(-np.diff(_rd)/np.diff(_rx), 0.0, np.maximum(0.9 + 2.0*V_CAMB*_rxm, 0.0))   # how fast it falls: with
+                                                         # the camber, never steeper than ~42 degrees (prints on end)
 _rroll = -np.r_[0.0, np.cumsum(_rsl*np.diff(_rx))]
 def v_roll(x):
     return float(np.interp(min(abs(x), V_XEND - V_FIN_T), _rx, _rroll))
@@ -1043,6 +1051,34 @@ def v_thick(s, s_r):
     t = V_TAIL + (VISOR_THK - V_TAIL)*smoothstep((s - s_r)/V_FEATHER)
     if V_EXTRA > 0: return t
     return np.minimum(t, V_NOSE + (VISOR_THK - V_NOSE)*smoothstep((VISOR_OUT - s)/V_TAPER))
+_LEG_XA = []
+def _leg_xa():
+    """Where the leg starts to grow (x): so it is full depth (down on the roof) V_LEG_FOOT mm from the end."""
+    if not _LEG_XA:
+        x0 = V_XEND - V_LEG_FOOT; sr = v_back(x0)
+        ss = np.linspace(max(V_LEG_S[1], sr), min(V_LEG_S[2], v_tip(x0)), 30)
+        g = [float(v_under(x0, np.array([si]), sr)[0] - roof_z(x0, Y_ROOF_EDGE - si)) for si in ss]
+        _LEG_XA.append(x0 - max(max(g), 10.0)/V_LEG_K - 8.0)
+    return _LEG_XA[0]
+def v_leg(x, s, lo):
+    """How far the underside sags down into the leg at x, s (lo: the underside without it). Going out along x the
+    leg's bottom comes down at most V_LEG_K per mm (it prints standing on its inner end), down onto the roof; where the
+    roof falls away faster (over the A-pillar's side) the foot leaves it instead of following it down."""
+    xa = abs(x); s = np.asarray(s, float)
+    a, b, c, d = V_LEG_S
+    w = smoothstep((s - a)/(b - a))*(1.0 - smoothstep((s - c)/(d - c)))
+    x0 = _leg_xa()
+    if xa < x0 - 60.0 or not w.any(): return np.zeros_like(s)
+    ys = Y_ROOF_EDGE - s
+    zb, xp_ = None, None
+    for xp in np.r_[np.arange(x0 - 60.0, xa, 2.0), xa]:
+        t = xp - x0
+        ramp = V_LEG_K*0.5*(t + np.sqrt(t*t + 15.0**2))            # a soft start, then V_LEG_K
+        p_, q_ = v_lo(xp, s) - v_extra(xp, s) - ramp, roof_z(xp, ys) + 0.5
+        z = 0.5*(p_ + q_ + np.sqrt((p_ - q_)**2 + 36.0))            # no lower than the roof (smooth max)
+        zb = z if zb is None else np.maximum(z, zb - V_LEG_K*(xp - xp_))
+        xp_ = xp
+    return np.maximum(lo - zb, 0.0)*w
 def visor_profile(x):
     """(outer, inner) cross-sections at x, in (s, z): s mm forward of the roof's front edge, z height."""
     s_t, s_r = v_tip(x), v_back(x)
@@ -1050,6 +1086,7 @@ def visor_profile(x):
     lo = v_under(x, s, s_r)
     up = v_top(x, s, s_r)
     T = up - lo
+    lo0 = lo; lo = lo - v_leg(x, s, lo)
     def cap(p_lo, p_up, sgn):
         c = (p_lo + p_up)/2; r = np.linalg.norm(p_up - p_lo)/2
         a = np.linspace(0, np.pi, V_NR + 2)[1:-1]
@@ -1058,17 +1095,20 @@ def visor_profile(x):
     tail = cap(np.r_[s[0], lo[0]], np.r_[s[0], up[0]], -1.0)[::-1]
     outer = np.vstack([np.c_[s, lo], nose, np.c_[s, up][::-1], tail])
     su = np.gradient(up, s)
-    il, iu = lo + THK, up - THK*np.sqrt(1 + su**2)
+    il, iu = lo0 + THK, up - THK*np.sqrt(1 + su**2)      # the hollow stays in the shelf (the leg is solid)
     room = np.where(T >= 2*THK + 2.0)[0]                 # the hollow: where there is room inside
     h0, h1 = (s[room[0]] + 2.0, s[room[-1]] - 2.0) if len(room) > 1 else (s[V_NL//2] - 1.0, s[V_NL//2] + 1.0)
     sh = np.linspace(h0, max(h1, h0 + 2.0), V_NL)
     il_ = np.interp(sh, s, il); iu_ = np.maximum(np.interp(sh, s, iu), il_ + 1.0)
+    if abs(x) > V_HOLLOW_X:                              # the hollow closes off towards the ends: its floor rises (a
+        il_ = np.minimum(il_ + 1.5*(abs(x) - V_HOLLOW_X), iu_ - 0.4)   # floor, standing on end, needs no support)
     inner = np.vstack([np.c_[sh, il_], np.c_[sh, iu_][::-1]])
     return outer, inner
 def _v_stations(x0, x1):
-    xa = np.r_[np.arange(0.0, V_XEND - V_CORNER, 5.0), np.linspace(V_XEND - V_CORNER, V_XEND, int(V_CORNER/2) + 1),
-               V_XEND - V_FIN_T]
-    xa = np.unique(np.r_[-xa, xa]); return xa[(xa >= x0 - 1e-6) & (xa <= x1 + 1e-6)]
+    xf = min(V_XEND - V_CORNER, _leg_xa() - 60.0)          # finer towards the ends (rounded corners, the legs)
+    xa = np.r_[np.arange(0.0, xf, 5.0), np.linspace(xf, V_XEND, int((V_XEND - xf)/2) + 1)]
+    xa = np.unique(np.r_[-xa, xa]); xa = xa[(xa > x0 + 0.5) & (xa < x1 - 0.5)]
+    return np.r_[x0, xa, x1]
 def _v_sweep(xs, which):
     P3 = np.c_[xs, np.full(len(xs), Y_ROOF_EDGE), np.zeros(len(xs))]
     S3 = np.tile([0.0, -1.0, 0.0], (len(xs), 1)); W3 = np.tile([0.0, 0.0, 1.0], (len(xs), 1))
@@ -1111,50 +1151,10 @@ def _heightfield(x0, x1, s0, s1, zb, step=2.5):
     T = np.array(tris)
     if np.einsum('ij,ij->i', T[:, 0], np.cross(T[:, 1], T[:, 2])).sum() < 0: T = T[:, [0, 2, 1]]
     return _tris_to_manifold(T)
-V_XS = V_XEND - V_FIN_T                                  # the shelf ends here; the end plates cover the rest
+V_XS = V_XEND - V_FIN_T                                  # the roll at the ends is held level from here on
 def _bez(P0, P1, P2, P3, n=40):
     t = np.linspace(0, 1, n)[:, None]
     return (1 - t)**3*P0 + 3*(1 - t)**2*t*P1 + 3*(1 - t)*t**2*P2 + t**3*P3
-def visor_end():
-    """The right-hand end plate: the shelf's own end shape, carried on down into a tapered leg onto the A-pillar. Its
-    front edge curves on from the shelf's top surface down to the foot; the back edge leaves the underside in a
-    generous curve. A keyed plug on its inside slides into the shelf's hollow end."""
-    xf = V_XS; sr = v_back(xf)
-    lo_ = lambda s: float(v_under(xf, s, sr))
-    up_ = lambda s: float(v_top(xf, np.array([s]), sr)[0])
-    pz = lambda s: float(roof_z(V_XEND - V_FIN_T/2, Y_ROOF_EDGE - s))
-    s_t = v_tip(xf)
-    s_a, s_c = max(-60.0, sr + 25.0), s_t - 12.0
-    s_fr, s_ff = 52.0, 96.0
-    A, C = np.r_[s_a, lo_(s_a)], np.r_[s_c, up_(s_c)]
-    B, F = np.r_[s_fr, pz(s_fr) - 15.0], np.r_[s_ff, pz(s_ff) - 15.0]
-    d = (B + F)/2 - (A + C)/2; d /= np.linalg.norm(d)
-    def along(f, s):
-        t = np.r_[1.0, f(s + 0.5) - f(s - 0.5)]; return t/np.linalg.norm(t)
-    rear = _bez(A, A + 0.55*np.linalg.norm(B - A)*along(lo_, s_a), B - 0.3*np.linalg.norm(B - A)*d, B)
-    front = _bez(C, C + 0.5*np.linalg.norm(F - C)*along(up_, s_c), F - 0.35*np.linalg.norm(F - C)*d, F)
-    leg = np.vstack([rear, front[::-1]])
-    shelf_sec = _v_world2d(visor_profile(xf)[0])
-    sec = mf.CrossSection([np.c_[Y_ROOF_EDGE - leg[:, 0], leg[:, 1]]], mf.FillRule.NonZero) + shelf_sec
-    # Every edge is rounded over (radius V_END_R), so the shelf's rounded front edge wraps on round the corner and down
-    # the leg instead of stopping at a flat slab: a core grown by a round tool (Minkowski sum). The plate prints lying
-    # on its outside face (the plug points up), so on that side the tool is a teardrop - the round turns into a
-    # 45-degree bevel next to the plate - and it needs no support. Where it meets the shelf it stays full and flush.
-    R = V_END_R
-    x0, x1 = V_XS + R, V_XEND - 1.6*R               # the bevel's tip 1.6 R out: ~50 degrees, a little steeper than 45
-    core = _v_extrude(sec.offset(-R, mf.JoinType.Round, 2.0, 24), x0, max(x1, x0 + 0.5))
-    tool = mf.Manifold.hull_points(np.vstack([mf.Manifold.sphere(R, 32).to_mesh().vert_properties[:, :3],
-                                              [[1.6*R, 0.0, 0.0]]]))
-    plate = core.minkowski_sum(tool) ^ _v_box(V_XS, V_XEND)
-    plate = plate + _v_extrude(shelf_sec, V_XS, V_XS + R)
-    # the shelf's thin back edge (thinner than the round) is too thin for the round: carry it straight through
-    thin = shelf_sec - sec.offset(-R, mf.JoinType.Round, 2.0, 24).offset(R, mf.JoinType.Round, 2.0, 24)
-    if thin.area() > 1.0: plate = plate + _v_extrude(thin, V_XS, V_XEND)
-    plate = plate - _heightfield(V_XS - 3.0, V_XEND + 3.0, s_fr - 25.0, s_ff + 25.0, 1000.0)
-    plate = sorted(plate.decompose(), key=lambda q: -q.volume())[0]
-    L = max(JOINT_LEN, 12.0)
-    plug = _v_rext(_v_ring(_v_common(V_XS - L, V_XS), -JOINT_GAP, -JOINT_GAP - THK), V_XS - L, V_XS + 1.0)
-    return plate + plug
 def _v_common(x0, x1):
     """The hollow that every station from x0 to x1 has (a sleeve built inside it fits all along), laid out without
     the roll at the ends: build with _v_rext."""
@@ -1207,14 +1207,13 @@ def visor_coupler(xc, L, A, B):
     c, A = _v_keys(xc, -1.0, L, c, A)
     return _solid_only(A), _solid_only(B), _solid_only(c)
 def visor_parts(n):
-    """The shelf in n pieces (n even, left to right), each with its sleeves and keys, as manifolds; the middle joint's
-    loose coupler; and the two end plates (right, left), keyed into the end pieces. The sleeves point outwards, so
-    every piece stands on a plain end to print."""
-    xs = _v_stations(-V_XS, V_XS)
-    outer = _v_sweep(xs, 0)
-    xi = _v_stations(-V_XEND, V_XEND)                     # the hollow runs out through both ends (the plates' plugs go in)
-    shelf = outer - _v_sweep(xi, 1)
-    cuts = np.linspace(-V_XS, V_XS, n + 1)
+    """The visor in n pieces (n even, left to right), each with its sleeves and keys, as manifolds, and the middle
+    joint's loose coupler. The end pieces carry the legs. The sleeves point outwards, so every piece stands on a plain
+    end to print (the end pieces on their inner end, the leg growing up out of the underside at 45 degrees)."""
+    outer = _v_sweep(_v_stations(-V_XEND, V_XEND), 0)
+    xh = min(V_HOLLOW_X + 25.0, V_XEND - THK - 1.0)       # the hollow stops where it has closed off
+    shelf = outer - _v_sweep(_v_stations(-xh, xh), 1)
+    cuts = np.linspace(-V_XEND, V_XEND, n + 1)
     parts = [_solid_only(shelf ^ _v_box(cuts[k] - (5.0 if k == 0 else 0.0), cuts[k + 1] + (5.0 if k == n - 1 else 0.0)))
              for k in range(n)]
     coupler = None
@@ -1223,14 +1222,10 @@ def visor_parts(n):
             if JOINT_LEN > 0: parts[k - 1], parts[k], coupler = visor_coupler(cuts[k], JOINT_LEN, parts[k - 1], parts[k])
         else:
             parts[k - 1], parts[k] = visor_joint(cuts[k], JOINT_LEN, parts[k - 1], parts[k], 1.0 if k > n//2 else -1.0)
-    L = max(JOINT_LEN, 12.0); er = visor_end()
-    endR, parts[-1] = _v_keys(V_XS, -1.0, L, er, parts[-1])
-    endL, parts[0] = _v_keys(-V_XS, 1.0, L, er.mirror([1.0, 0, 0]), parts[0])
-    return parts, cuts, coupler, (_solid_only(endR), _solid_only(endL))
+    return parts, cuts, coupler
 def visor_preview():
-    """The right half (x >= 0) for the 3D view: shelf and fin, solid."""
-    xs = _v_stations(0.0, V_XS)
-    return _from_manifold(_v_sweep(xs, 0) + visor_end())
+    """The right half (x >= 0) for the 3D view: shelf and leg, solid."""
+    return _from_manifold(_v_sweep(_v_stations(0.0, V_XEND), 0))
 
 # ======================= printers =======================
 def _find_bambu():
@@ -1623,7 +1618,7 @@ if MESH_OUT:
         seams += [_loop(lip.ring(i)) for i in preview_cuts(lip, 0, NSL - 1)[1:-1]]
     if VISOR:
         _n = max(2, int(np.ceil(2*V_XEND/(FIT_H - JOINT_LEN - 10)))); _n += _n % 2
-        for x in [x_ for x_ in np.linspace(-V_XS, V_XS, _n + 1) if x_ >= -1e-6]:
+        for x in [x_ for x_ in np.linspace(-V_XEND, V_XEND, _n + 1) if x_ >= -1e-6]:
             o = visor_profile(x)[0]; seams.append(_loop(np.c_[np.full(len(o), x), Y_ROOF_EDGE - o[:, 0], o[:, 1]]))
     if seams: out_['seams'] = np.vstack(seams).astype(np.float32)
     np.savez(MESH_OUT, **out_)
@@ -1749,27 +1744,23 @@ if want_visor:
                  f'{PR_["name"]} plate - make "Front to back" smaller')
     for n in range(max(2, int(np.ceil(2*V_XEND/(FIT_H - JOINT_LEN - 10)))), 16):
         if n % 2: continue
-        parts, vcuts, coupler, vends = visor_parts(n)
+        parts, vcuts, coupler = visor_parts(n)
         ends = ([1.0, 0, 0], [-1.0, 0, 0])                 # standing on a cut end: no supports
         vp = [orient(_from_manifold(m), ends) for m in parts]
         vc = orient(_from_manifold(coupler), ends) if coupler is not None else None
         if all(P is not None for P, _ in vp) and (vc is None or vc[0] is not None): break
     else:
         sys.exit(f'Roof visor: could not split into pieces that fit the {PR_["name"]}')
-    ve = [orient(_from_manifold(m), ([1.0, 0, 0], [-1.0, 0, 0])) for m in vends]
-    if any(P is None for P, _ in ve): sys.exit(f'Roof visor: the end plates do not fit the {PR_["name"]}')
-    inf_f = ve[0][1]
     print(f'ROOF VISOR: {len(vp)} pieces across, {2*V_XEND:.0f} mm wide, reaching {VISOR_OUT:.0f} mm out past the roof\'s '
           f'front edge ({VISOR_DEPTH:.0f} mm front to back), joined by keyed sleeves; sits on the roof '
-          f'{V_SP - V_SR:.0f} mm deep (tape), with an end plate and leg at each end down onto the A-pillar (tape; a keyed plug into the shelf)')
+          f'{V_SP - V_SR:.0f} mm deep (tape), the end pieces curving down into a leg onto each A-pillar (tape)')
     for i, (P, info) in enumerate(vp):
-        print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, standing on end, no supports '
-              f'(inside, the sleeve base is a 45-degree step)')
-    print(f'  end plates: {inf_f["w"]:.0f} x {inf_f["d"]:.0f} x {inf_f["h"]:.0f} mm, {sup_text(inf_f)}')
+        ov = 'no overhangs' if info['support'] < 50 else f'~{info["support"]/100:.0f} cm2 of short overhangs inside'
+        print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, standing on end, {ov} '
+              f'(the sleeve base is a 45-degree step of 0.25 mm ledges; the ends close off solid)')
     if vc is not None:
         print(f'  middle coupler: {vc[1]["w"]:.0f} x {vc[1]["d"]:.0f} x {vc[1]["h"]:.0f} mm, {sup_text(vc[1])}')
     per_wheel['VISOR'] = ([(f'Roof visor piece {i+1} of {len(vp)} (from the left)', P) for i, (P, _) in enumerate(vp)] +
-                          [('Roof visor end right', ve[0][0]), ('Roof visor end left', ve[1][0])] +
                           ([('Roof visor middle coupler', vc[0])] if vc is not None else []))
 
 # ======================= plate layout =======================

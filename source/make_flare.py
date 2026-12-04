@@ -393,15 +393,38 @@ def fp(f, sb=None, sm=0.0):
         CLIPS[id(_fp_cache[key])] = (front_profile.last_clip[0], front_profile.last_clip_ok)
     return _fp_cache[key]
 CLIPS = {}            # id(profile) -> (where its clip hole goes across the foot, whether a clip head fits there)
+END_TIP_R = 15.0     # the taper ends in a rounded tip of this radius (seen side-on: the lip curves in to the body)
+_ER = {}
+def _end_shape():
+    """(c0, m, r, d_t): the straight taper's line (stand-out c0 at the cut, slope m), and the round at its foot: a
+    circle of radius r tangent to the line and meeting the body (the least stand-out) square at the cut; d_t: where
+    the round meets the line."""
+    key = (END_ROUND, FLARE_OUT, _FO_MIN)
+    if key not in _ER:
+        lo = _FO_MIN + 4.0
+        bl = 0.4; k = 1.0/(1.0 - bl/2)
+        r = min(END_TIP_R, 0.45*END_ROUND, 0.9*(FLARE_OUT - lo))
+        c0 = lo
+        for _ in range(30):                              # the line sits so the round's bottom is right at the least
+            m = (FLARE_OUT - c0)*k/END_ROUND
+            c0 = lo - m*r + r*np.sqrt(1 + m*m)
+        m = (FLARE_OUT - c0)*k/END_ROUND
+        _ER[key] = (c0, m, r, r - r*m/np.sqrt(1 + m*m))
+    return _ER[key]
 def end_round(d):
     """How far the flare may stand out at d mm (along the flare) from a square-cut end: over END_ROUND mm it tapers in a
-    straight line (softly blended at the top) from the full stand-out down to the least the lip allows, at the cut."""
+    straight line (softly blended at the top) from the full stand-out, ending in a rounded tip (END_TIP_R) that comes
+    down to the least the lip allows right at the cut."""
     if END_ROUND <= 0 or d >= END_ROUND: return np.inf
-    lo = _FO_MIN + 4.0                          # the least it can stand out (the lip's round): reached right at the cut,
-    t = max(d, 0.0)/END_ROUND; bl = 0.4                  # a straight taper, blended softly into full height at the top
+    lo = _FO_MIN + 4.0
+    c0, m, r, d_t = _end_shape()
+    d = max(d, 0.0)
+    if d < d_t:                                          # the rounded tip
+        return lo + np.sqrt(max(r*r - (d - r)**2, 0.0))
+    t = d/END_ROUND; bl = 0.4
     k = 1.0/(1.0 - bl/2)
     f = k*t if t <= 1.0 - bl else 1.0 - k*(1.0 - t)**2/(2*bl)
-    return lo + (FLARE_OUT - lo)*f                       # ... down to the least, right at the cut (no stub)
+    return c0 + (FLARE_OUT - c0)*f
 def end_sb(sb, d):
     """Footprint on the body at d mm from a square-cut end: it shrinks with the rounded-off stand-out (END_ROUND), so
     the tip closes in to a small rounded nose instead of ending as a low, wide wedge on the body."""

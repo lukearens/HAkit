@@ -1123,6 +1123,20 @@ def _v_shrink(P, r):
         return R2, L/L[-1]
     Q2, tq = tpar(Q); _, tp = tpar(P)
     return np.c_[np.interp(tp[:-1], tq, Q2[:, 0]), np.interp(tp[:-1], tq, Q2[:, 1])]
+V_FACE_N = 3.2                     # the front edge seen from the side: a squared-off round (superellipse power; 2 = round)
+V_FACE_RAKE = 6.0                  # its bottom is set back this much (the face leans back a touch, like the Hello Special)
+def v_nose(p_lo, p_up):
+    """The front edge seen from the side, from the underside's end (p_lo) up to the top's (p_up): a near-flat front face
+    with rounded top and bottom edges (the Hello Special's deep front band), not a half-round."""
+    T = p_up[1] - p_lo[1]; r = T/2; c = (p_lo + p_up)/2
+    rx = min(r, max(6.0, 0.42*T))                          # how far the face stands forward of the ends of the run
+    a = np.linspace(0, np.pi, V_NR + 8)[1:-1]
+    e = 2.0/V_FACE_N
+    sa, ca = np.sin(a), np.cos(a)
+    ds = rx*np.sign(sa)*np.abs(sa)**e
+    dz = -r*np.sign(ca)*np.abs(ca)**e
+    ds = ds - V_FACE_RAKE*np.clip(T/40.0, 0.0, 1.0)*(0.5 - dz/(2*r))*np.abs(sa)**e   # leans back at the bottom
+    return np.c_[c[0] + ds, c[1] + dz]
 def visor_profile(x):
     """(outer, inner) cross-sections at x, in (s, z): s mm forward of the roof's front edge, z height."""
     s_t, s_r = v_tip(x), v_back(x)
@@ -1135,7 +1149,7 @@ def visor_profile(x):
         c = (p_lo + p_up)/2; r = np.linalg.norm(p_up - p_lo)/2
         a = np.linspace(0, np.pi, V_NR + 2)[1:-1]
         return np.c_[c[0] + sgn*r*np.sin(a), c[1] - r*np.cos(a)]
-    nose = cap(np.r_[s[-1], lo[-1]], np.r_[s[-1], up[-1]], 1.0)
+    nose = v_nose(np.r_[s[-1], lo[-1]], np.r_[s[-1], up[-1]])
     tail = cap(np.r_[s[0], lo[0]], np.r_[s[0], up[0]], -1.0)[::-1]
     outer = np.vstack([np.c_[s, lo], nose, np.c_[s, up][::-1], tail])
     e = abs(x) - (V_XEND - V_END_R)
@@ -1315,9 +1329,9 @@ def visor_parts(n):
             legs = (legs[0], max(bits, key=lambda m: m.volume()), legs[2])
     return parts, cuts, coupler, (legs[:2] if legs is not None else None)
 V_BEND_X = 495.0                   # the front band starts to bend down into the leg here (x)
-V_BEND_H = 0.55                    # how round the bend is (Bezier handle, as a share of its span)
+V_BEND_H = 0.40                    # how round the bend is (Bezier handle, as a share of its span)
 V_LEG_FOOT_Z = 1440.0              # the legs' feet (height)
-V_LEG_TAPER = 0.62                 # the band's cross-section is scaled down to this by the foot
+V_LEG_TAPER = 0.45                 # the band's cross-section is scaled down to this by the foot
 V_BEND_DROP = 90.0                 # ... and has come down this far by where the straight run down the pillar starts
 V_BAND_L = 55.0                    # how deep (front to back) the bent part of the band is
 def _hull2(P):
@@ -1382,8 +1396,8 @@ def _v_bend():
     for i, Pp in enumerate(path):
         T = (path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]); T /= np.linalg.norm(T)
         es, ez = _rot_to(Tprev, T, es), _rot_to(Tprev, T, ez); Tprev = T
-        f = min(max((L[i] - Lb*0.5)/max(L[-1] - Lb*0.5, 1.0), 0.0), 1.0)
-        k = 1.0 - (1.0 - V_LEG_TAPER)*f
+        f = min(max((L[i] - Lb*0.15)/max(L[-1] - Lb*0.15, 1.0), 0.0), 1.0)
+        k = 1.0 - (1.0 - V_LEG_TAPER)*smoothstep(f)
         r_end = 0.25*th                                     # the foot rounds off over its last bit
         e = max(L[i] - (L[-1] - r_end), 0.0)/r_end
         k *= np.sqrt(max(1.0 - e*e, 0.04))

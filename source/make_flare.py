@@ -1345,7 +1345,7 @@ def visor_parts(n):
     if VISOR_ANTENNA:
         parts[0] = _solid_only(parts[0] - _v_antenna())
         if legs is not None:                               # the slot notches the leg's back edge: drop the sliver behind it
-            bits = (legs[1] - _v_mast(V_MAST_R) - _v_antenna_base()).decompose()
+            bits = (legs[1] - _v_mast(V_MAST_R) - _v_antenna_base() - _v_antenna()).decompose()
             legs = (legs[0], max(bits, key=lambda m: m.volume()), legs[2])
     return parts, cuts, coupler, (legs[:2] if legs is not None else None)
 V_BEND_X = 495.0                   # the front band starts to bend down into the leg here (x)
@@ -1374,65 +1374,99 @@ def _rot_to(a, b, v):
     k = ax/sn
     return v*c + np.cross(k, v)*sn + k*(k @ v)*(1 - c)
 _BEND = {}
+V_TRIM = 0.75                      # the end is trimmed back from its full depth to the band's by this share of the bend
+V_RING_U, V_RING_F = 40, 40        # points along the underside / top: behind the band (trimmed) and in it (fixed)
+def _v_roof_solid(x0, x1, y0, y1, step=2.5):
+    """The cab below its surface as seen from above (roof, windscreen, A-pillar top; roof_z), as a solid between x0..x1,
+    y0..y1, from z 900 up to 0.5 mm under the surface: what the visor's ends must stay clear of."""
+    xs = np.arange(x0, x1 + 0.01, step); ys = np.arange(y0, y1 + 0.01, step)
+    Z = np.array([[roof_z(x_, y_) - 0.5 for y_ in ys] for x_ in xs])
+    nx, ny = len(xs), len(ys)
+    X, Y = np.meshgrid(xs, ys, indexing='ij')
+    top = np.c_[X.ravel(), Y.ravel(), Z.ravel()]
+    bot = np.c_[X.ravel(), Y.ravel(), np.full(nx*ny, 900.0)]
+    V = np.vstack([top, bot]); off = nx*ny
+    idx = lambda i, j: i*ny + j
+    F = []
+    for i in range(nx - 1):
+        for j in range(ny - 1):
+            a_, b_, c_, d_ = idx(i, j), idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)
+            F += [(a_, b_, c_), (a_, c_, d_), (a_ + off, c_ + off, b_ + off), (a_ + off, d_ + off, c_ + off)]
+    loop = ([idx(i, 0) for i in range(nx)] + [idx(nx - 1, j) for j in range(1, ny)] +
+            [idx(i, ny - 1) for i in range(nx - 2, -1, -1)] + [idx(0, j) for j in range(ny - 2, 0, -1)])
+    for p_, q_ in zip(loop, loop[1:] + loop[:1]):
+        F.extend([(q_, p_, p_ + off), (q_, p_ + off, q_ + off)])
+    F = np.array(F)
+    m = _to_manifold(V, F)
+    if m.volume() < 0 or m.status() != mf.Error.NoError:
+        m = _to_manifold(V, F[:, [0, 2, 1]])
+    return m
 def _v_bend():
-    """The right-hand end's bend: the front band's own cross-section swept along a path that runs along the band, turns
-    down in one smooth curve and runs on down the A-pillar's front face to a rounded foot. Seen from the front, the
-    band's top becomes the leg's outer edge and its underside the leg's inner edge. Returns (band, keep): the swept
-    band (clear of the pillar and the glass), and the region the visor's own end is trimmed to (the whole profile's
-    hull swept the same way), so the shelf behind rolls down with the band."""
+    """The right-hand end: the visor's own cross-section at V_BEND_X swept along a path that runs on along the visor,
+    turns down in one smooth curve and runs on down the A-pillar's front face to a rounded foot. Through the bend the
+    section is trimmed back from the visor's full depth to the front band's (so the end of the shelf sweeps down into
+    the leg: one piece, no wing left standing out past it), then tapers to the foot. The front band's part of the
+    section is the visor's exact shape, so there is no seam where the bend starts. Kept clear of the cab (the roof
+    and glass seen from above, the pillar's face, the windscreen). Returns (band, None)."""
     if 'b' in _BEND: return _BEND['b']
     xb = V_BEND_X
-    o, _ = visor_profile(xb)
-    sn = float(o[:, 0].max())
-    bandP = _hull2(o[o[:, 0] > sn - V_BAND_L])
-    fullP = _hull2(o)
-    sc, zc = bandP.mean(0)
+    s_t, s_r = v_tip(xb), v_back(xb)
+    sgrid = np.linspace(s_r, s_t, 400)
+    lo = v_under(xb, sgrid, s_r); up = v_top(xb, sgrid, s_r)
+    nose = v_nose(np.r_[s_t, lo[-1]], np.r_[s_t, up[-1]])
+    sn = float(max(s_t, nose[:, 0].max()))
+    s_cut = sn - V_BAND_L
+    zu = lambda q: np.interp(q, sgrid, lo); zt = lambda q: np.interp(q, sgrid, up)
+    def section(sb):
+        """The visor's section at xb trimmed back to s >= sb (same point count for every sb)."""
+        su = np.r_[np.linspace(sb, s_cut, V_RING_U, endpoint=False), np.linspace(s_cut, s_t, V_RING_F)]
+        return np.vstack([np.c_[su, zu(su)], nose, np.c_[su[::-1], zt(su[::-1])]])
+    band0 = section(s_cut)
+    sc, zc = float(band0[:, 0].mean()), float(0.5*(band0[:, 1].min() + band0[:, 1].max()))
     P0 = np.array([xb, Y_ROOF_EDGE - sc, zc])
     def face(z):
         F = _pillar_at(z); Rg = np.array([_pil_fit(1, z), _pil_fit(2, z)])
         u = Rg - F[0]; u /= float(np.linalg.norm(u)); n = np.array([u[1], -u[0]]); n = -n if n[0] < 0 else n
         return F, Rg, u, n, max(float(np.max((F - Rg) @ n)), 0.0) + 1.0
-    th = float(np.ptp(bandP[:, 1]))                       # the band's thickness (becomes the leg's width, outwards)
+    th = float(np.ptp(band0[:, 1]))
     def line(z):                                          # where the leg's middle runs, on the pillar's face
         F, Rg, u, n, d0 = face(z)
         c2 = Rg - u*(0.5*V_BAND_L*0.8) + n*(d0 + 0.5*th*0.75)
         return np.array([c2[0], c2[1], z])
-    zq = zc - V_BEND_DROP                                 # where the bend ends and the straight run down starts
+    zq = zc - V_BEND_DROP
     P3 = line(zq)
     dp = line(zq - 1.0) - P3; dp /= np.linalg.norm(dp)
     h = V_BEND_H*float(np.linalg.norm(P3 - P0))
     P1 = P0 + np.array([1.0, 0, 0])*h; P2 = P3 - dp*h
-    tt = np.linspace(0, 1, 48)
+    tt = np.linspace(0, 1, 64)
     bez = [((1-t)**3)*P0 + 3*((1-t)**2)*t*P1 + 3*(1-t)*t*t*P2 + t**3*P3 for t in tt]
     nstr = max(int((zq - V_LEG_FOOT_Z)/3.0), 2)
     strt = [line(z) for z in np.linspace(zq, V_LEG_FOOT_Z, nstr + 1)[1:]]
-    lead = [P0 + np.array([-d, 0, 0]) for d in (40.0, 20.0)]
+    lead = [P0 + np.array([-3.0, 0, 0])]
     path = np.array(lead + bez + strt)
-    L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
-    Lb = L[len(lead) + len(bez) - 1]                      # length to the end of the bend
+    L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))] - 3.0
+    Lb = L[len(lead) + len(bez) - 1]
+    sb0 = s_r + 3.0
     T0 = np.array([1.0, 0, 0]); es, ez = np.array([0, -1.0, 0]), np.array([0, 0, 1.0])
-    ringsB, ringsK = [], []
+    S3, W3, profs = [], [], []
     Tprev = T0
     for i, Pp in enumerate(path):
         T = (path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]); T /= np.linalg.norm(T)
         es, ez = _rot_to(Tprev, T, es), _rot_to(Tprev, T, ez); Tprev = T
+        tb = max(L[i], 0.0)/Lb
+        sb = sb0 + (s_cut - sb0)*float(smoothstep(tb/V_TRIM))
         f = min(max((L[i] - Lb*0.15)/max(L[-1] - Lb*0.15, 1.0), 0.0), 1.0)
-        k = 1.0 - (1.0 - V_LEG_TAPER)*smoothstep(f)
+        k = 1.0 - (1.0 - V_LEG_TAPER)*float(smoothstep(f))
         r_end = 0.25*th                                     # the foot rounds off over its last bit
         e = max(L[i] - (L[-1] - r_end), 0.0)/r_end
         k *= np.sqrt(max(1.0 - e*e, 0.04))
-        mk = lambda Q, kk: np.array([Pp + es*((q[0] - sc)*kk) + ez*((q[1] - zc)*kk) for q in Q])
-        ringsB.append(mk(bandP, k))
-        if L[i] <= Lb + 1e-6: ringsK.append(mk(fullP, 1.0))
-    def loft(R):
-        m = None
-        for A2, B2 in zip(R[:-1], R[1:]):
-            hh = mf.Manifold.hull_points(np.vstack([A2, B2]))
-            m = hh if m is None else m + hh
-        return m
-    band = loft(ringsB)
-    keep = loft(ringsK)
-    # clear of the pillar and the glass: level slabs behind the pillar's face and behind the windscreen
+        Q = section(sb)
+        profs.append(np.c_[(Q[:, 0] - sc)*k, (Q[:, 1] - zc)*k])
+        S3.append(es.copy()); W3.append(ez.copy())
+    band = _tris_to_manifold(Sweep3(path, np.array(S3), np.array(W3), profs, taper_ends=(False, False)).build(0, len(path) - 1))
+    if band.volume() < 0: band = _tris_to_manifold(Sweep3(path, np.array(S3), np.array(W3), [q[::-1] for q in profs], taper_ends=(False, False)).build(0, len(path) - 1))
+    # clear of the cab: the pillar's face and the windscreen (level slabs), and everything below the surface seen
+    # from above (roof, glass, pillar top)
     slabs = []
     for z in np.arange(V_LEG_FOOT_Z - 30.0, 1560.0, 6.0):
         F, Rg, u, n, d0 = face(z)
@@ -1446,28 +1480,23 @@ def _v_bend():
         for A2, B2 in ((Pa, Pb_), (Ga, Gb)):
             hh = mf.Manifold.hull_points(np.vstack([np.c_[A2, np.full(4, za)], np.c_[B2, np.full(4, zb)]]))
             cut = hh if cut is None else cut + hh
-    band = _solid_only(band - cut)
-    _BEND['b'] = (band, keep)
-    _BEND['j'] = (xb, Y_ROOF_EDGE - sc, zc, float(np.ptp(bandP[:, 0])), th, sn - V_BAND_L)
+    bb = band.bounding_box()
+    roof = _v_roof_solid(max(bb[0] - 5.0, 0.0), bb[3] + 5.0, bb[1] - 5.0, bb[4] + 5.0)
+    band = _solid_only(band - cut - (roof ^ mf.Manifold.cube([3000.0, 3000.0, 3000.0]).translate([xb + 2.0, -2000.0, 0])))
+    _BEND['b'] = (band, None)
+    _BEND['j'] = (xb, Y_ROOF_EDGE - sc, zc, V_BAND_L, th, s_cut)
     return _BEND['b']
 def _v_leg_zone():
     """Where the right leg piece is: everything out past the bend's start (x > V_BEND_X)."""
     return mf.Manifold.cube([3000.0, 3000.0, 3000.0]).translate([V_BEND_X, -2000.0, 0])
 def _v_outer_mod(outer, both=True, legs=True):
-    """The visor's outer solid with its ends bent down into the legs (both ends, or the right one only). Past the bend's
-    start the visor's own front band is taken away (the bent band replaces it); legs=False leaves the bent band past
-    the bend's start out (that is the leg piece)."""
+    """The visor's outer solid with its ends swept down into the legs (both ends, or the right one only): past the
+    bend's start the visor is the swept end (_v_bend). legs=False leaves the swept end out (that is the leg piece)."""
     band, _ = _v_bend()
-    xb, yc, zc, dep, th, s_cut = _BEND['j']
-    big = 3000.0
     def side(sg):
-        o_ = outer ^ (_v_leg_zone() if sg > 0 else _v_leg_zone().mirror([1.0, 0, 0]))
-        zone = mf.Manifold.cube([big, big, big]).translate([xb, Y_ROOF_EDGE - s_cut - big, 0])
-        if sg < 0: zone = zone.mirror([1.0, 0, 0])
-        o_ = o_ - zone
-        b_ = band if sg > 0 else band.mirror([1.0, 0, 0])
         lz = _v_leg_zone() if sg > 0 else _v_leg_zone().mirror([1.0, 0, 0])
-        return o_ + (b_ if legs else b_ - lz)
+        b_ = band if sg > 0 else band.mirror([1.0, 0, 0])
+        return b_ if legs else b_ - lz
     mid = outer - _v_leg_zone() - _v_leg_zone().mirror([1.0, 0, 0])
     out = mid + side(1.0)
     out = out + (side(-1.0) if both else (outer ^ _v_leg_zone().mirror([1.0, 0, 0])))
@@ -1495,7 +1524,7 @@ def visor_preview():
     if not VISOR_ANTENNA: return _from_manifold(R_)
     vis = _v_outer_mod(V0, both=False, legs=False) ^ mf.Manifold.cube([3000.0, 3000.0, 3000.0]).translate([0, -2000.0, 0])
     leg = R_ - vis                                         # the visor's own part, and the leg (printed apart, glued on)
-    L_ = (vis.mirror([1.0, 0, 0]) - _v_antenna()) + (leg.mirror([1.0, 0, 0]) - _v_mast(V_MAST_R) - _v_antenna_base())
+    L_ = (vis.mirror([1.0, 0, 0]) - _v_antenna()) + (leg.mirror([1.0, 0, 0]) - _v_mast(V_MAST_R) - _v_antenna_base() - _v_antenna())
     return _from_manifold(R_), _from_manifold(L_)
 
 # ======================= printers =======================

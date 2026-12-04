@@ -393,6 +393,7 @@ def fp(f, sb=None, sm=0.0):
         CLIPS[id(_fp_cache[key])] = (front_profile.last_clip[0], front_profile.last_clip_ok)
     return _fp_cache[key]
 CLIPS = {}            # id(profile) -> (where its clip hole goes across the foot, whether a clip head fits there)
+R_LEVEL_LEN = 40.0   # the rear legs' cross-sections turn level over this much above their feet
 END_TIP_R = 15.0     # the taper ends in a rounded tip of this radius (seen side-on: the lip curves in to the body)
 _ER = {}
 def _end_shape():
@@ -744,12 +745,22 @@ if REAR and ZU < R_LEG_BOTTOM + 0.6*R_CORNER + 40:
     sys.exit('The rear flare has no room under a folded-flat bed side - reduce the fold clearance.')
 if REAR:
     PR, nR = rear_path()
+    _arcR = np.r_[0, np.cumsum(np.linalg.norm(np.diff(PR, axis=0), axis=1))]
+    _dR = np.minimum(end_dist(_arcR, PR[:, 1], R_LEG_BOTTOM, True), end_dist(_arcR, PR[:, 1], R_LEG_BOTTOM, False))
+    # Towards the feet the cross-sections turn level (over R_LEVEL_LEN), so each one sits at a single height: the
+    # taper and its rounded tip reach the cut-off (level, at the strip bottoms) all across the leg at once, with no
+    # sliver of the end's low shape left standing past it, and the reach onto the body is the strip's own width there.
+    _wl = smoothstep((R_LEVEL_LEN - _dR)/R_LEVEL_LEN)[:, None]
+    _nl = np.c_[np.sign(nR[:, 0]), np.zeros(len(nR))]
+    nR = (1.0 - _wl)*nR + _wl*_nl
+    nR = nR/np.linalg.norm(nR, axis=1, keepdims=True)
+    _k = _dR >= -3.0                                       # level now, so one station below the cut-off is enough
+    PR, nR, _dR = PR[_k], nR[_k], _dR[_k]
+    _arcR = np.r_[0, np.cumsum(np.linalg.norm(np.diff(PR, axis=0), axis=1))]
     rear = Sweep(PR, nR, np.full(len(PR), XB_R), None, taper_ends=(False, False))
     tapR = rear.taper()
     sbR = rear_reach(PR, nR)
     smR = rear_metal_start(PR, nR)
-    _arcR = np.r_[0, np.cumsum(np.linalg.norm(np.diff(PR, axis=0), axis=1))]
-    _dR = np.minimum(end_dist(_arcR, PR[:, 1], R_LEG_BOTTOM, True), end_dist(_arcR, PR[:, 1], R_LEG_BOTTOM, False))
     _lnR = [lean_in(z, PR[:, 1].max(), 0.0, end_round(d))[0] for z, d in zip(PR[:, 1], _dR)]   # lean in, round the feet
     # the footprint always follows the metal (rear_reach), right to the feet: the ends taper only in how far they
     # stand out from the body, never in how far they reach onto it

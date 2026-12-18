@@ -12,7 +12,7 @@ turned to their best printing side and laid out on plates.
   its handles to change the face angle, the curve and how far it stands out.
 - **Fitted to the truck.** Everything is measured from a 3D scan of an HA4:
   - The front flares follow the wheel arch and round forward into the bumper lip. Their ends narrow like the rear
-    flares' legs and finish square and closed. Each kind of part can be turned on or off.
+    flares' legs and finish in a smooth, rounded end. Each kind of part can be turned on or off.
   - The rear flares follow the metal edge of the opening and stay under a bed side folded out flat.
   - The bumper lip hangs under the bumper, round the front corners.
 - **Under-lip that flows into the flares.** The bumper lip mounts underneath the bumper on a tab, with its top
@@ -87,7 +87,7 @@ printer settings.
 | `web/` | The app's page: three.js viewer and profile editor |
 | `source/make_flare.py` | The generator: geometry, splitting, plate layout and 3MF writing. Also runs from the command line: `python source/make_flare.py . --set FLARE_OUT=50` |
 | `source/*.npy` | Measurements from the scan (body mesh, arch, bumper lip line) |
-| `tools/` | `measure_lip.py` (re-measures the bumper line from the scan), `check_3mf.py` (checks every part in a 3MF is a valid solid) |
+| `tools/` | `measure_lip.py` (re-measures the bumper line from the scan), `check_3mf.py` (checks every part in a 3MF is one clean solid, as a slicer reads it) |
 | `legacy/` | The older desktop (Tk) window |
 
 Set `BAMBU_STUDIO` to Bambu Studio's install folder if it isn't found automatically.

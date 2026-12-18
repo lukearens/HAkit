@@ -46,6 +46,8 @@ SEGMENTS      = 1      # minimum printed pieces per front flare (more are added 
 # --- rear flares ---
 REAR          = 1      # 1 = also make rear flares
 R_LEG_ANGLE   = 25.0   # lean of the front/back legs from vertical (25 = follows the metal strips beside the rear wheel)
+END_CAP       = 10.0   # the flares' level-cut bottom ends (rear legs, front flare ends) round off over this height:
+                       #     a smooth dome, flat on the body, instead of a flat end face
 R_CORNER      = 60.0   # corner radius between top and legs
 R_FOLD_CLEAR  = 8.0    # clearance under a bed side folded out flat
 R_TOP_DROP    = 40.0   # how far the top run hangs below the top edge of the opening (mm; at most until its band is
@@ -1940,12 +1942,14 @@ def front_post(side):
             for e in ends: m = m + _tris_to_manifold(e)
             T = _from_manifold(m)
         T = apply_fixings(T, [ic for ic in POCKETS.get('front_' + side, []) if a < ic < b], front)
-        if a == 0:        # the back end: cut off level at the sill's edge, closed (like the rear legs)
-            T = close_cut(T, front, a, b, _box(FRONT_WHEEL[0], 3000.0, F_END_Z, F_END_Z + THK))
-            T = _from_manifold(_tris_to_manifold(T) - _box(FRONT_WHEEL[0], 3000.0, -1000.0, F_END_Z))
-        if b == NSF - 1 and not FRONT_LIP:   # no lip: the front end is cut off level at the bumper corner, closed
-            T = close_cut(T, front, a, b, _box(-3000.0, FRONT_WHEEL[0], F_FRONT_END_Z, F_FRONT_END_Z + THK))
-            T = _from_manifold(_tris_to_manifold(T) - _box(-3000.0, FRONT_WHEEL[0], -1000.0, F_FRONT_END_Z))
+        if a == 0:        # the back end: cut off level at the sill's edge, closed and rounded (like the rear legs)
+            y0_, y1_, z_ = FRONT_WHEEL[0], 3000.0, F_END_Z
+            T = close_cut(T, front, a, b, _box(y0_, y1_, z_ + END_CAP, z_ + END_CAP + THK))
+            T = _from_manifold(round_bottom(_tris_to_manifold(T) - _box(y0_, y1_, -1000.0, z_), z_, END_CAP, y0_, y1_))
+        if b == NSF - 1 and not FRONT_LIP:   # no lip: the front end is cut off level at the bumper corner, the same
+            y0_, y1_, z_ = -3000.0, FRONT_WHEEL[0], F_FRONT_END_Z
+            T = close_cut(T, front, a, b, _box(y0_, y1_, z_ + END_CAP, z_ + END_CAP + THK))
+            T = _from_manifold(round_bottom(_tris_to_manifold(T) - _box(y0_, y1_, -1000.0, z_), z_, END_CAP, y0_, y1_))
         trim_a, trim_b = side == 'door' and a == I_LO, side == 'body' and b == I_HI
         lvl = side == 'door' and FRONT_LIP and b > I_RUN
         if trim_a or trim_b:
@@ -1985,11 +1989,45 @@ def level_cut(T, keep, sw, a, b):
     out = keep_[0]                                                          # a loose stub of the foot: drop it
     for q in keep_[1:]: out = out + q
     return _from_manifold(out)
+def round_bottom(m, zb, h, y0=-3000.0, y1=3000.0):
+    """Round off the closed, level-cut bottom ends of m (at zb) between y0 and y1 (along the truck): above zb + h it
+    is kept as it is; below, each end is a smooth dome that closes in like a quarter circle of radius h, leaning with
+    its leg and flat against the body (the body is the side nearer the middle of the truck), still reaching down to
+    zb."""
+    if h <= 0.5: return m
+    region = _box(y0, y1, -1000.0, 3000.0)
+    rest, m = m - region, m ^ region
+    zt = zb + h
+    above = m - _box(-3000.0, 3000.0, -1000.0, zt)
+    S0, S1 = m.slice(zt + 0.2), m.slice(zt + THK - 0.2)        # inside the solid end wall: filled sections
+    tops = [q for q in S0.decompose() if q.area() > 1.0]
+    cs1 = [np.mean(np.vstack(q.to_polygons()), 0) for q in S1.decompose() if q.area() > 1.0]
+    caps = []
+    for S in tops:
+        c0 = np.mean(np.vstack(S.to_polygons()), 0)
+        lean = (min(cs1, key=lambda c: np.linalg.norm(c - c0)) - c0)/(THK - 0.4) if cs1 else np.zeros(2)
+        x0, _, x1, _ = S.bounds()
+        inb = 1.0 if abs(x0) < abs(x1) else -1.0           # +1: the body is at the low-x side
+        layers = []
+        for t in np.linspace(0.0, h, 17):
+            d = h - np.sqrt(max(h*h - t*t, 0.0))
+            q = S.offset(-d, mf.JoinType.Round, 2.0, 24) if d > 0 else S
+            if q.is_empty() or q.area() < 0.5: break
+            q = q.translate([-inb*d - lean[0]*t, -lean[1]*t])
+            layers.append(mf.Manifold.extrude(q, 0.01).translate([0, 0, zt - t]))
+        cap = mf.Manifold.batch_hull(layers) ^ _box(-3000.0, 3000.0, zb, zt + 0.01)
+        xa, xb_ = (-3000.0, x0) if inb > 0 else (x1, 3000.0)   # nothing past the body side
+        body_side = mf.Manifold.cube([xb_ - xa, 6000.0, 4000.0]).translate([xa, -3000.0, -1000.0])
+        caps.append(cap - body_side)
+    out = above + rest
+    for c in caps: out = out + c
+    return out
 def rear_post(T, a, b):
     T = apply_fixings(T, [ic for ic in POCKETS.get('rear', []) if a < ic < b], rear)
     if a == 0 or b == NSR - 1:     # the legs end square, level with the bottoms of the metal strips (closed)
-        T = close_cut(T, rear, a, b, _box(-1000.0, 3000.0, R_LEG_BOTTOM, R_LEG_BOTTOM + THK))
-        T = _from_manifold(_tris_to_manifold(T) - _box(-1000.0, 3000.0, -1000.0, R_LEG_BOTTOM))
+        T = close_cut(T, rear, a, b, _box(-1000.0, 3000.0, R_LEG_BOTTOM + END_CAP, R_LEG_BOTTOM + END_CAP + THK))
+        T = _from_manifold(round_bottom(_tris_to_manifold(T) - _box(-1000.0, 3000.0, -1000.0, R_LEG_BOTTOM),
+                                        R_LEG_BOTTOM, END_CAP))
     return T
 
 # ======================= tyre fitment against the flares =======================
@@ -2343,11 +2381,37 @@ def plate_origin(i, n):
     cols = int(round(np.sqrt(n))); cols = cols + 1 if np.sqrt(n) > cols else cols
     cols = max(cols, 1)
     return (i % cols) * BW * 1.2, -(i // cols) * BD * 1.2
+def clean_mesh(T):
+    """Ready a part for the 3MF as (vertices, triangles): one closed solid, without the zero-thickness slivers booleans
+    can leave (a slicer sees them as reversed, non-manifold shells) and without edges too short to keep. The mesh is
+    the solid modeller's own, vertex numbering included: welding vertices by position instead would join surfaces
+    that only touch along an edge into non-manifold edges. None if it is not a valid solid."""
+    m = _tris_to_manifold(T)
+    if m.status() != mf.Error.NoError: return None
+    def solids(m):
+        parts = [q for q in m.decompose() if q.volume() > 1.0]
+        if not parts: return None
+        out = parts[0]
+        for q in parts[1:]: out = out + q
+        return out
+    m = solids(m)
+    for _ in range(4):                                       # simplifying can pinch off new slivers: drop them too
+        if m is None or not hasattr(m, 'simplify'): break   # (simplify: manifold3d 3.1+)
+        n0 = m.num_tri(); m = solids(m.simplify(0.005))
+        if m is not None and m.num_tri() == n0: break
+    if m is None: return None
+    out = m.to_mesh()
+    return np.asarray(out.vert_properties)[:, :3].astype(float), np.asarray(out.tri_verts).astype(np.int64)
 def mesh_xml(T):
-    V = T.reshape(-1,3); uniq, inv = np.unique(V.round(4), axis=0, return_inverse=True)
-    vs = '\n'.join(f'     <vertex x="{a:.4f}" y="{b:.4f}" z="{c:.4f}"/>' for a, b, c in uniq)
-    ts = '\n'.join(f'     <triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in inv.reshape(-1,3))
-    return vs, ts, len(T)
+    c = clean_mesh(T)
+    if c is None:                                                 # not a closed solid: write it as it is
+        V = T.reshape(-1,3); uniq, inv = np.unique(V.round(4), axis=0, return_inverse=True)
+        F = inv.reshape(-1,3); F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])]
+    else:
+        uniq, F = c
+    vs = '\n'.join(f'     <vertex x="{a:.6f}" y="{b:.6f}" z="{c_:.6f}"/>' for a, b, c_ in uniq)
+    ts = '\n'.join(f'     <triangle v1="{a}" v2="{b}" v3="{c_}"/>' for a, b, c_ in F)
+    return vs, ts, len(F)
 def write_bambu_3mf(path, placed, nplates):
     NS_ = ('xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
            'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" '

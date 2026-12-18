@@ -2200,7 +2200,6 @@ if want_visor:
 
 # ======================= plate layout =======================
 import subprocess, shutil, tempfile, zipfile, uuid, datetime
-from PIL import Image, ImageDraw
 RES = 2.0          # layout grid (mm)
 GAP = 8.0          # clear space between parts (brim + gap); half of it is also kept from the plate edge
 BW, BD = PR_['bed']
@@ -2214,13 +2213,21 @@ def usable_grid():
     out = free
     return out
 def footprint(T):
-    """Raster of the part's footprint (cells it covers when viewed from above)."""
-    V = T.reshape(-1,3)
-    W, H = int(np.ceil(V[:,0].max()/RES)) + 2, int(np.ceil(V[:,1].max()/RES)) + 2
-    img = Image.new('1', (W, H), 0); dr = ImageDraw.Draw(img)
-    for t in T[:, :, :2] / RES:
-        dr.polygon([tuple(p) for p in t], fill=1)
-    return np.array(img, bool)
+    """Raster of the part's footprint (cells it covers when viewed from above). Each triangle is filled by sampling it
+    at half a cell apart (numpy only)."""
+    P = T[:, :, :2]/RES
+    W, H = int(np.ceil(P[:, :, 0].max())) + 2, int(np.ceil(P[:, :, 1].max())) + 2
+    out = np.zeros((H, W), bool)
+    e = np.max(np.linalg.norm(P - np.roll(P, 1, axis=1), axis=2), axis=1)
+    n = np.maximum(1, np.ceil(2.0*e)).astype(int)
+    for nv in np.unique(n):
+        Q = P[n == nv]
+        i, j = np.meshgrid(np.arange(nv + 1), np.arange(nv + 1), indexing='ij'); k = i + j <= nv
+        a, b = i[k]/nv, j[k]/nv
+        pts = Q[:, None, 0] + a[None, :, None]*(Q[:, None, 1] - Q[:, None, 0]) + b[None, :, None]*(Q[:, None, 2] - Q[:, None, 0])
+        c = np.clip(np.floor(pts).astype(int).reshape(-1, 2), 0, [W - 1, H - 1])
+        out[c[:, 1], c[:, 0]] = True
+    return out
 def dilate(m, k):
     out = np.zeros((m.shape[0] + 2*k, m.shape[1] + 2*k), bool)
     for dy in range(2*k + 1):

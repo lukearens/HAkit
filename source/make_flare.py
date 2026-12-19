@@ -1814,7 +1814,7 @@ def level(T, d, nu=None, a=None, tol=2.0):
 ORIENT_DIRS = 160      # extra resting directions tried on top of each piece's own faces (spread over a sphere)
 H_COST = 5.0           # mm2 of support that one mm of extra print height is worth (low: supports matter more,
                        #     the parts are wrapped in fibreglass so marks from supports do not)
-MIN_CONTACT = 1000.0   # a resting position must have at least this much (mm2) flat on the plate...
+MIN_CONTACT = 600.0    # a resting position must have at least this much (mm2) flat on the plate (a brim helps)...
 MIN_MARGIN = 5.0       # ...and its centre of mass this far inside the base, so it cannot topple
 def _sphere(n):
     i = np.arange(n) + 0.5; ph = np.arccos(1 - 2*i/n); th = np.pi*(1 + 5**0.5)*i
@@ -1824,7 +1824,7 @@ def stable(V3):
     n = np.cross(V3[:,1]-V3[:,0], V3[:,2]-V3[:,0]); a = np.linalg.norm(n, axis=1)/2
     bed = (n[:,2] < -0.98*2*a) & (V3[:,:,2].max(1) < 0.3)
     area = a[bed].sum()
-    if area < MIN_CONTACT: return area, -1.0
+    if area < MIN_CONTACT*max(1.0, V3[:,:,2].max()/120.0): return area, -1.0   # taller pieces need a bigger base
     vol = np.einsum('ij,ij->i', V3[:,0], np.cross(V3[:,1], V3[:,2]))/6
     com = (vol[:,None]*V3.sum(1)/4).sum(0)/vol.sum()
     H = hull2d(V3[bed].reshape(-1, 3)[:, :2])
@@ -1917,7 +1917,7 @@ def split_run(sw, r0, r1, label, holes_fn=lambda cuts: [], n_min=1, caps=(), pos
             if post: T = post(T, cuts[k], cuts[k+1])
             Ts.append(T)
         for k in range(1, len(cuts)-1):
-            Ts[k-1], Ts[k] = add_joint(sw, cuts[k-1], cuts[k], cuts[k+1], Ts[k-1], Ts[k], keep)
+            Ts[k-1], Ts[k] = add_joint(sw, cuts[k-1], cuts[k], cuts[k+1], Ts[k-1], Ts[k], keep, caps)
         pieces = []
         for T in Ts:
             P, info = orient(T)
@@ -1975,26 +1975,43 @@ def _dove_sec(c0, bw, h, k, grow=0.0, below=0.0):
     pts = [(c0 - bw/2 - grow, -below), (c0 + bw/2 + grow, -below), (c0 + bw/2 + grow + (h + grow)*k, h + grow),
            (c0 - bw/2 - grow - (h + grow)*k, h + grow)]
     return mf.CrossSection([np.array(pts)])
-def add_joint(sw, a, c, b, Ta, Tb, keep=None):
+def add_joint(sw, a, c, b, Ta, Tb, keep=None, caps=()):
     """Join piece a..c (gets the sleeve) to piece c..b (gets the dimples)."""
     if JOINT_LEN <= 0: return Ta, Tb
     if SOLID:
-        # Filled pieces: a dovetail tongue on the back of piece a..c slides into a slot in piece c..b. It lines the
-        # faces up and stops them shifting while the glue sets; the slot is open only at the back, against the body.
-        lim = min(sw.arc[c] + JOINT_LEN, sw.arc[c] + 0.5*(sw.arc[b] - sw.arc[c]))
-        j = int(max(c + 1, np.searchsorted(sw.arc, lim, side='right') - 1))
-        d = _dovetail(sw, c, min(j + 1, b))
+        # Filled pieces: a dovetail tongue on the back of one piece slides into a slot in the other. It lines the
+        # faces up and stops them shifting while the glue sets; the slot is open only at the back, against the
+        # body. The tongue runs straight off its piece's cut face (it does not bend with the next piece, so it never
+        # pokes out below a back that curves away). A short curved end piece always gets the slot, so its cut face
+        # is flat to stand on.
+        flip = (a, c) in caps                         # piece a..c is an end piece: the tongue goes on c..b
+        L = min(JOINT_LEN, 0.5*((sw.arc[c] - sw.arc[a]) if flip else (sw.arc[b] - sw.arc[c])))
+        if flip:
+            j = int(min(c - 1, np.searchsorted(sw.arc, sw.arc[c] - L, side='left')))
+            rng = range(max(j, a), c + 1)
+        else:
+            j = int(max(c + 1, np.searchsorted(sw.arc, sw.arc[c] + L, side='right') - 1))
+            rng = range(c, min(j + 1, b) + 1)
+        d = _dovetail(sw, min(rng), max(rng))
         if d is None: return Ta, Tb
-        tongue = slot = None
-        for i in range(c, j):
-            m1 = _to_world(sw, i, i + 1, _dove_sec(*d))
-            tongue = m1 if tongue is None else tongue + m1
-        for i in range(c, min(j + 1, b)):
-            m2 = _to_world(sw, i, i + 1, _dove_sec(*d, grow=JOINT_GAP, below=1.0))
-            slot = m2 if slot is None else slot + m2
+        base, sd, wd = sw.frame(c)
+        tdir = np.cross(sd, wd); tdir /= np.linalg.norm(tdir)
+        if np.dot(sw.frame(min(c + 1, len(sw.arc) - 1))[0] - sw.frame(max(c - 1, 0))[0], tdir) < 0: tdir = -tdir
+        if flip: tdir = -tdir                         # towards the piece that gets the slot
+        drop = max(0.0, -min(float(np.dot(sw.frame(i)[0] - base, wd)) for i in rng))
+        def prism(sec, length):
+            m = mf.Manifold.extrude(sec, length)
+            M = np.c_[sd, wd, tdir, base]             # (s, w, along) -> world
+            if np.linalg.det(M[:, :3]) < 0:
+                m = mf.Manifold.extrude(sec, length).mirror([0, 0, 1]); M = np.c_[sd, wd, -tdir, base]
+            return m.transform(M)
+        tongue = prism(_dove_sec(*d), L - JOINT_GAP)
+        slot = prism(_dove_sec(*d, grow=JOINT_GAP, below=1.0 + drop), L + 0.5)
         if keep is not None: tongue = keep(tongue)
-        ma = _tris_to_manifold(Ta) + tongue
-        mb = _tris_to_manifold(Tb) - slot
+        if flip:
+            ma = _tris_to_manifold(Ta) - slot; mb = _tris_to_manifold(Tb) + tongue
+        else:
+            ma = _tris_to_manifold(Ta) + tongue; mb = _tris_to_manifold(Tb) - slot
         return _from_manifold(_solid_only(ma)), _from_manifold(_solid_only(mb))
     lim = min(sw.arc[c] + JOINT_LEN, sw.arc[c] + 0.5*(sw.arc[b] - sw.arc[c]))
     j = int(max(c + 1, np.searchsorted(sw.arc, lim, side='right') - 1))

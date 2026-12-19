@@ -158,10 +158,15 @@ GROUPS = [
         dict(name='MATERIAL', label='Filament', kind='choice', default=0,
              options=[{'value': 0, 'label': 'PETG HF'}, {'value': 1, 'label': 'ASA'}],
              help='Print settings are filled in for this filament. ASA handles sun and heat best.'),
-        dict(name='JOINT_LEN', label='Joint sleeve length', unit='mm', kind='slider', default=20.0, min=0, max=30, step=1,
-             help='Where a flare is split into printed pieces, one piece has a sleeve this long that slides inside the '
-                  'next, with two bumps that click into dimples so the pieces hold still while the glue sets. '
-                  'Hidden inside the flare. 0 = plain butt joints.'),
+        dict(name='SOLID', label='Filled pieces', kind='toggle', default=1,
+             help='Fill the inside of each flare piece down to the body line. The slicer prints it as sparse infill, '
+                  'so the pieces lie flat on their backs and need next to no supports. Clips get a pocket each, '
+                  'reached from under the lip. Off = open shells, which need supports inside.'),
+        dict(name='JOINT_LEN', label='Joint length', unit='mm', kind='slider', default=20.0, min=0, max=30, step=1,
+             help='Where a flare is split into printed pieces, they key together over this length so they hold still '
+                  'while the glue sets. Filled pieces: a dovetail tongue on the back slides into a slot in the next '
+                  'piece. Open shells: a sleeve slides inside the next, with bumps that click into dimples. '
+                  'Hidden against the body. 0 = plain butt joints.'),
         dict(name='SHOW_SEAMS', label='Show seams', kind='toggle', default=0,
              help='Draw a line in the 3D view wherever two printed pieces join, so you can see where the joints '
                   'fall. Only changes the view, not the parts.'),

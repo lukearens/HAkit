@@ -22,6 +22,10 @@ END_ROUND     = 100.0  # the square-cut ends (rear legs, the front flare's back 
 LEAN_IN       = 5.0    # seen from the front, the flares' outer edge leans in towards the body lower down, by this
                        #     angle from vertical (degrees; 0 = straight up and down). They stand out FLARE_OUT at the top
 THK           = 3.0    # wall thickness
+SOLID         = 1      # 1 = the inside under the face is filled down to the body line (printed as sparse infill), so
+                       #     the pieces print flat on their backs with next to no supports; 0 = an open shell, as before
+INNER_ANGLE   = 50.0   # filled pieces: the slot under the lip, and the clip pockets' roofs, rise at this angle (degrees)
+CLIP_POCKET   = 28.0   # filled pieces: each clip gets a pocket this long in the fill for its head (peaked roof)
 HOLE_D        = 6.5    # fixing hole size (6.5 = M6 / 1/4in, 5.0 = M5 / 3/16in rivet)
 TAPER_LEN     = 0.0    # no longer used: the front flare's ends now narrow like the rear legs and end square
 # --- front flares ---
@@ -38,7 +42,8 @@ HOLES_PER_SEG = 2      # no longer used (was: clips per printed piece)
 MOUNT_TAB     = 40.0   # width of the hidden mounting tab (foot) under each flare, from the face's edge on the body
                        #     in towards the opening (never past the body's edge); the clips go through it
 JOINT_LEN     = 20.0   # print joints: one piece has a sleeve this long that slides inside the next one's shell, with
-                       #     two bumps that click into dimples so they hold still while the glue sets (0 = plain butt joints)
+                       #     two bumps that click into dimples so they hold still while the glue sets; filled pieces
+                       #     (SOLID) get a dovetail tongue this long on the back instead (0 = plain butt joints)
 JOINT_GAP     = 0.25   # clearance between the sleeve and the shell it slides into
 # --- front flares ---
 FRONT         = 1      # 1 = make the front flares
@@ -325,8 +330,8 @@ NFACE = 30
 def front_profile(f=1.0, sb=None, sm=0.0):
     """Cross-section. s = mm from arch edge (+ = onto body), w = mm out from the body.
     Outer face: a curved slope (cubic, two handles) from the body out to a rounded lip edge, then a return
-    wall that runs all the way back to the body line. Printed body-side down; the hidden space inside has
-    45-degree sides so nothing needs support. f < 1 shrinks it for the tapered ends (same point count)."""
+    wall that runs all the way back to the body line. Printed body-side down; the inside under the face is
+    filled to a steep slope (INNER_ANGLE) so nothing needs support. f < 1 shrinks it for the tapered ends (same point count)."""
     # Tapered ends: the flare sinks down towards the body and gets narrower on it, keeping its lip line.
     # FO_MIN is the lowest the hollow lip can go.
     rr_ = face_shape.lip_radius(THK)
@@ -380,15 +385,28 @@ def front_profile(f=1.0, sb=None, sm=0.0):
     s_ft = min(s_ft0, s_B - MOUNT_TAB)                                # inner end of the foot (the tab length)
     s_ft = max(s_ft, min(2.0, s_ft0), s_i0 + 2.0)                    # stays on the body, short of its edge
     if sm: s_ft = min(max(s_ft, sm + 2.0), s_B - 6.0)                # ... and on the metal
-    ss = np.linspace(s_i0, s_f, 40)
-    wv = np.maximum(w_in(ss), THK)
-    wv[1:-1] += 0.01*(-1.0)**np.arange(1, len(wv)-1)
+    if SOLID:
+        # Printed body side down, the inside of an open shell leans out over the body at the face angle (~35-40 deg)
+        # and needs support. So it is filled instead (the slicer prints it as sparse infill), down to the body line:
+        # the back lies flat on the plate. Only the slot under the curled lip stays open (the clips are reached
+        # through it). The fill's back stays on the body side of the opening's edge (s >= 0), clear of the wheels;
+        # from there its side rises at INNER_ANGLE to under the lip.
+        s_bk = max(0.0, s_i0 + 1.0)
+        front_profile.last_back = s_bk
+        ss = np.linspace(s_i0, s_bk, 41)
+        wv = np.minimum(np.maximum(w_in(ss), 0.0), (s_bk - ss)*np.tan(np.radians(INNER_ANGLE)))
+        wv = np.minimum(wv, w_lb)
+    else:
+        ss = np.r_[np.linspace(s_i0, s_f, 40), s_ft]
+        wv = np.r_[np.maximum(w_in(ss[:-1]), THK), THK]
+        s_end = s_ft
+    wv[1:-2] += 0.01*(-1.0)**np.arange(1, len(wv)-2)
     front_profile.last_clip = (clip_s, float(s_ft), float(s_B))   # this shape's clip hole and foot
     front_profile.last_clip_ok = bool(len(room))                   # ... and whether a clip head fits under the face
     if main:
         front_profile.foot = (float(s_ft), float(s_B)); front_profile.clip_s = clip_s
         front_profile.lip_bottom = w_lb
-    prof = out[:-1] + [(-RI, w_lb), (s_i0, w_lb)] + [(sv, c) for sv, c in zip(ss, wv)] + [(s_ft, THK), (s_ft, 0.0)]
+    prof = out[:-1] + [(-RI, w_lb), (s_i0, w_lb)] + [(sv, c) for sv, c in zip(ss, wv)] + ([] if SOLID else [(s_end, 0.0)])
     return np.array(prof)
 base = front_profile(1.0)
 _filled_cache = {}
@@ -630,6 +648,28 @@ def apply_clip_holes(T, ics, sw):
     if not ics: return T
     m = _tris_to_manifold(T)
     for ic in ics:
+        if SOLID and hasattr(sw, 'profs'):
+            # a pocket in the fill round the clip for its head, reached from the slot under the lip. Its roof is
+            # peaked along the flare at INNER_ANGLE, so it prints without support.
+            cs_ = CLIP_S if getattr(sw, 'clip_s', None) is None else sw.clip_s[ic]
+            half = CLIP_POCKET/2; kt = np.tan(np.radians(INNER_ANGLE))
+            i0 = max(int(np.searchsorted(sw.arc, sw.arc[ic] - half)) - 1, 0)
+            i1 = min(int(np.searchsorted(sw.arc, sw.arc[ic] + half)) + 1, len(sw.arc) - 1)
+            def psec(i):
+                hh = min((half - abs(sw.arc[i] - sw.arc[ic]))*kt, 3*CLIP_HEAD)
+                if hh <= 0.2: return None
+                r = mf.CrossSection.square([REACH_IN + 5.0 + cs_ + HOLE_D/2 + 8.0, hh]).translate([-REACH_IN - 5.0, THK])
+                q = r ^ _section(sw, i, FILLED[id(sw.profs[i])])[0].offset(-THK, mf.JoinType.Miter)
+                return None if q.is_empty() else q
+            pts = []                                       # one solid (the run is near straight over its length)
+            for i in range(i0, i1 + 1):
+                sec = psec(i)
+                if sec is None: continue
+                f_ = sw.frame(i)
+                for poly in sec.to_polygons():
+                    P2 = np.asarray(poly, float); pts.append(f_[0] + P2[:, :1]*f_[1] + P2[:, 1:2]*f_[2])
+            if pts and sum(len(p_) for p_ in pts) >= 4:
+                m = m - mf.Manifold.hull_points(np.vstack(pts))
         base, sd, wd = sw.frame(ic)
         cs = getattr(sw, 'clip_s', None)
         O = base + (CLIP_S if cs is None else cs[ic])*sd - 5.0*wd     # cylinder runs out from the body through the foot
@@ -1915,9 +1955,47 @@ def _to_world(sw, i, j, sec):
         pb = fb[0] + V[:, 0:1]*fb[1] + V[:, 1:2]*fb[2]
         return (1 - t)*pa + t*pb
     return m.warp_batch(warp)
+DOVE_ANGLE = 60.0    # filled pieces: sides of the joint's dovetail, degrees from the back (prints without support)
+def _dovetail(sw, c, j):
+    """A dovetail section (s, w) that fits inside the filled shell at every station c..j: its base on the back
+    (w = 0, against the body), wider at its top, kept THK+1 clear of the outer face. None if nothing fits."""
+    secs = [_section(sw, i, sw.profs[i])[0] for i in range(c, j + 1)]
+    s_bk = getattr(front_profile, 'last_back', 0.0)
+    s_hi = min(float(np.max(np.asarray(sw.profs[i])[:, 0])) for i in range(c, j + 1))
+    ok = [S.offset(-(THK + 1.0), mf.JoinType.Miter) + (S ^ mf.CrossSection.square([max(s_hi - 3*THK - s_bk - 1.0, 0.1), THK + 2.5]).translate([s_bk + 1.0, -1.0]))
+          for S in secs]
+    k = 1/np.tan(np.radians(DOVE_ANGLE))
+    for h in (10.0, 8.0, 6.0, 5.0, 4.0):
+        for bw in (10.0, 8.0, 6.0):
+            for c0 in np.arange(s_bk + 2.0 + bw/2 + h*k, s_hi, 1.0):
+                t = mf.CrossSection([np.array([(c0 - bw/2, 0.0), (c0 + bw/2, 0.0), (c0 + bw/2 + h*k, h), (c0 - bw/2 - h*k, h)])])
+                if all((t - A).area() < 1e-3 for A in ok): return c0, bw, h, k
+    return None
+def _dove_sec(c0, bw, h, k, grow=0.0, below=0.0):
+    pts = [(c0 - bw/2 - grow, -below), (c0 + bw/2 + grow, -below), (c0 + bw/2 + grow + (h + grow)*k, h + grow),
+           (c0 - bw/2 - grow - (h + grow)*k, h + grow)]
+    return mf.CrossSection([np.array(pts)])
 def add_joint(sw, a, c, b, Ta, Tb, keep=None):
     """Join piece a..c (gets the sleeve) to piece c..b (gets the dimples)."""
     if JOINT_LEN <= 0: return Ta, Tb
+    if SOLID:
+        # Filled pieces: a dovetail tongue on the back of piece a..c slides into a slot in piece c..b. It lines the
+        # faces up and stops them shifting while the glue sets; the slot is open only at the back, against the body.
+        lim = min(sw.arc[c] + JOINT_LEN, sw.arc[c] + 0.5*(sw.arc[b] - sw.arc[c]))
+        j = int(max(c + 1, np.searchsorted(sw.arc, lim, side='right') - 1))
+        d = _dovetail(sw, c, min(j + 1, b))
+        if d is None: return Ta, Tb
+        tongue = slot = None
+        for i in range(c, j):
+            m1 = _to_world(sw, i, i + 1, _dove_sec(*d))
+            tongue = m1 if tongue is None else tongue + m1
+        for i in range(c, min(j + 1, b)):
+            m2 = _to_world(sw, i, i + 1, _dove_sec(*d, grow=JOINT_GAP, below=1.0))
+            slot = m2 if slot is None else slot + m2
+        if keep is not None: tongue = keep(tongue)
+        ma = _tris_to_manifold(Ta) + tongue
+        mb = _tris_to_manifold(Tb) - slot
+        return _from_manifold(_solid_only(ma)), _from_manifold(_solid_only(mb))
     lim = min(sw.arc[c] + JOINT_LEN, sw.arc[c] + 0.5*(sw.arc[b] - sw.arc[c]))
     j = int(max(c + 1, np.searchsorted(sw.arc, lim, side='right') - 1))
     i0 = max(a, c - 1)
@@ -2199,8 +2277,10 @@ want_rear = any(w.startswith('REAR') for w in want) and REAR
 mat = ['PETG HF', 'ASA'][int(MATERIAL)]
 print(f'Printer: Bambu Lab {PR_["name"]} - pieces must fit {FIT_RECTS[0][0]:.0f} x {FIT_RECTS[0][1]:.0f} mm '
       f'(plate less brim room). Material: {mat}')
-def sup_text(info):
-    return 'no supports' if info['support'] < 50 else f'tree supports inside the open underside (~{info["support"]/100:.0f} cm2 of overhang)'
+def sup_text(info, filled=True):
+    if info['support'] < 50: return 'no supports'
+    return (f'small supports (~{info["support"]/100:.0f} cm2 of overhang: clip pockets, under the lip)' if SOLID and filled else
+            f'tree supports inside the open underside (~{info["support"]/100:.0f} cm2 of overhang)')
 
 per_wheel = {}
 if want_front:
@@ -2286,9 +2366,9 @@ if want_visor:
         print(f'  piece {i+1}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, standing on end, {ov} '
               f'(the sleeve base is a 45-degree step of 0.25 mm ledges; the ends close off solid)')
     if vc is not None:
-        print(f'  middle coupler: {vc[1]["w"]:.0f} x {vc[1]["d"]:.0f} x {vc[1]["h"]:.0f} mm, {sup_text(vc[1])}')
+        print(f'  middle coupler: {vc[1]["w"]:.0f} x {vc[1]["d"]:.0f} x {vc[1]["h"]:.0f} mm, {sup_text(vc[1], False)}')
     for nm, (P, info) in zip(('left (passenger)', 'right (driver, antenna side)'), vl):
-        print(f'  leg, {nm}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}; '
+        print(f'  leg, {nm}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info, False)}; '
               f'its tenon glued into a mortise in the end piece')
     per_wheel['VISOR'] = ([(f'Roof visor piece {i+1} of {len(vp)} (from the left)', P) for i, (P, _) in enumerate(vp)] +
                           ([('Roof visor middle coupler', vc[0])] if vc is not None else []) +

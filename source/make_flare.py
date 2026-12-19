@@ -143,6 +143,21 @@ FIT = fitment()
 
 # ======================= small geometry helpers =======================
 def smoothstep(t): t = np.clip(t, 0, 1); return t*t*(3 - 2*t)
+PATH_SMOOTH = 8.0    # the measured paths are smoothed over about this length (mm): scan noise would print as bands
+def smooth_path(P, n, sigma=PATH_SMOOTH):
+    """Smooth a sweep path (P, n) along its length: at each station a straight line is fitted to the stations around
+    it (Gaussian weights, sigma mm), so straight runs and the ends stay where they are and only the noise goes."""
+    if sigma <= 0: return P, n
+    arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    def fit(A):
+        out = np.empty_like(A)
+        for i in range(len(A)):
+            d = arc - arc[i]; k = np.abs(d) < 3*sigma; w = np.exp(-0.5*(d[k]/sigma)**2)
+            X = np.c_[np.ones(k.sum()), d[k]]; W = X*w[:, None]
+            out[i] = np.linalg.lstsq(W.T @ X, W.T @ A[k], rcond=None)[0][0]
+        return out
+    Ps, ns = fit(np.asarray(P, float)), fit(np.asarray(n, float))
+    return Ps, ns/np.linalg.norm(ns, axis=1, keepdims=True)
 def smootherstep(t): t = np.clip(t, 0, 1); return t*t*t*(t*(6*t - 15) + 10)
 def taper_curve(t):
     """How the end fades in (0 at the tip, 1 at full size): one gentle curve, rising steadily from the tip and
@@ -387,7 +402,8 @@ def filled_outline(t):
 FLIP = polyarea(base) < 0
 _fp_cache = {}
 def fp(f, sb=None, sm=0.0):
-    key = (round(float(f), 4), None if sb is None else round(float(sb)*2)/2, round(float(sm)*2)/2)   # most stations share a shape: work each out once
+    key = (round(float(f), 4), None if sb is None else round(float(sb), 2), round(float(sm), 2))   # fine steps: coarser
+                                                      # ones print as bands
     if key not in _fp_cache:
         p = front_profile(*key); _fp_cache[key] = p[::-1] if FLIP else p
         q = front_profile.last_out; FILLED[id(_fp_cache[key])] = q if polyarea(q) > 0 else q[::-1]
@@ -449,7 +465,7 @@ def lean_in(z, z_top, ws0, cap=np.inf):
     total = FLARE_OUT + ws0 - np.tan(np.radians(max(LEAN_IN, 0.0)))*max(z_top - z, 0.0)
     total = min(total, cap)
     if total >= FLARE_OUT - 1e-6: return 1.0, total - FLARE_OUT
-    fo = max(round(total*2)/2, _FO_MIN + 4.0)
+    fo = max(total, _FO_MIN + 4.0)                         # not rounded: 0.5 mm steps printed as bands
     return min((fo - _FO_MIN)/(FLARE_OUT - _FO_MIN), 1.0), 0.0
 FACE = {}
 FILLED = {}           # id(profile) -> its outside shape, filled in (for the closed ends of each piece)
@@ -508,6 +524,7 @@ if FRONT_LIP:
     xsF_body = np.r_[xsF_body[:ic_ + 1], xb_arc]
     LIP_CORNER = (arcp[::-1], n_arc[::-1], xs_arc[::-1])
     I_RUN = ic_ - len(_up)                            # the door piece is cut level from here on
+CF, nF = smooth_path(CF, nF)
 front = Sweep(CF, nF, xsF, None, taper_ends=(True, not FRONT_LIP))
 tapF = front.taper()
 front.profs = [fp(t) for t in tapF]
@@ -759,6 +776,7 @@ if REAR:
     _k = _dR >= -3.0                                       # level now, so one station below the cut-off is enough
     PR, nR, _dR = PR[_k], nR[_k], _dR[_k]
     _arcR = np.r_[0, np.cumsum(np.linalg.norm(np.diff(PR, axis=0), axis=1))]
+    PR, nR = smooth_path(PR, nR)
     rear = Sweep(PR, nR, np.full(len(PR), XB_R), None, taper_ends=(False, False))
     tapR = rear.taper()
     sbR = rear_reach(PR, nR)
@@ -2168,7 +2186,7 @@ if want_rear:
                            keep=lambda m: m - _box(-1000.0, 3000.0, -1000.0, R_LEG_BOTTOM))
     n_pk = len(POCKETS.get('rear', []))
     print(f'REAR: {len(pieces)} pieces per side; the legs sit on the metal strips beside the wheel ({sbR[0]:.0f} / {sbR[-1]:.0f} mm wide) '
-          f'and end square at their bottoms ({R_LEG_BOTTOM:.0f} mm); along the top it hangs to {ZU:.0f} mm, below the opening\'s edge ({R_EDGE_Z:.0f}), outside the tyre; '
+          f'and end in a rounded cap at their bottoms ({R_LEG_BOTTOM:.0f} mm); along the top it hangs to {ZU:.0f} mm, below the opening\'s edge ({R_EDGE_Z:.0f}), outside the tyre; '
           f'top at {R_TOP:.0f} mm (folded-flat bed side underside {FLAT_SIDE_Z:.0f}); ' +
           (f'{n_pk} clip holes per side in the mounting foot + tape' if n_pk else 'no fixings (tape only)'))
     for i, (P, info) in enumerate(pieces):

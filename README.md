@@ -2,7 +2,7 @@
 
 Design 3D-printable **fender flares, a front bumper lip and a roof visor for the Honda Acty truck (HA3 / HA4)**. You see them on
 a 3D scan of the truck and get print-ready **Bambu Studio 3MF files**: pieces already split to fit your printer,
-turned to their best printing side and laid out on plates.
+turned to the stable printing side that needs the fewest supports, one piece per plate.
 
 ![HAkit](docs/hero.png)
 
@@ -36,7 +36,7 @@ turned to their best printing side and laid out on plates.
 - **Hidden mounting.** Each flare sits on a mounting foot against the body with push-in trim clips and tape, like
   OEM parts. The bumper lip mounts the same way on a tab under the bumper. Nothing shows from outside.
 - **Ready-to-print 3MFs.** Each flare piece is a hollow shell open underneath, so supports go inside where you
-  can't see them. Pieces join with keyed overlap sleeves that hold them in line while the glue sets. Printer and filament settings are filled in for the Bambu Lab P2S, H2C or H3C with PETG HF or ASA.
+  can't see them. Each piece lies exactly flat on the plate. Pieces join with keyed overlap sleeves that hold them in line while the glue sets. Printer and filament settings are filled in for the Bambu Lab P2S, H2C or H3C with PETG HF or ASA.
 
 ![Side view](docs/side.png)
 

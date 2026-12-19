@@ -953,7 +953,7 @@ if FRONT_LIP:
     # The tab: a plate from the top of the lip in under the bumper, sloping with the underside (the scan: ~1 in 5
     # down, going in, from ~10 mm behind the face). Clip holes go up through it into the bumper.
     _tt, _ts = THK + 1.0, 0.25
-    _st = S_B_FULL - 0.8
+    _st = S_B_FULL                                  # flush with the lip's top: the piece prints on it, so the tab lies on the plate too
     TAB_PROF = np.array([(_st, 2.0), (_st, -10.0), (_st - _ts*(LIP_TAB - 10), -LIP_TAB),
                          (_st - _ts*(LIP_TAB - 10) - _tt, -LIP_TAB), (_st - _tt, -10.0), (_st - _tt, 2.0)])
     if FLIP: TAB_PROF = TAB_PROF[::-1]
@@ -1757,35 +1757,75 @@ def best_yaw(V):
         key = (not fits, w*d)
         if best is None or key < best[0]: best = (key, a, w, d, fits)
     return best[1], best[2], best[3], best[4]
+def level(T, d, nu=None, a=None, tol=2.0):
+    """Turn resting direction d to lie exactly flat on the piece's largest nearly flat face facing that way (within
+    tol degrees, at the very bottom): a face tilted even 0.2 degrees lifts one end of a long piece off the plate."""
+    if nu is None:
+        n = np.cross(T[:,1]-T[:,0], T[:,2]-T[:,0]); a = np.linalg.norm(n, axis=1); nu = n/np.maximum(a, 1e-12)[:,None]
+    d = np.asarray(d, float); d = d/np.linalg.norm(d)
+    h = T.mean(1) @ d
+    m = (nu @ d > np.cos(np.radians(tol))) & (h > h.max() - 1.0)
+    if not m.any(): return d
+    seed = nu[np.argmax(np.where(m, a, 0))]
+    g = m & (nu @ seed > np.cos(np.radians(0.1)))          # the faces of that one plane
+    if a[g].sum() < 0.1*a[m].sum(): return d
+    out = (a[g, None]*nu[g]).sum(0)
+    return out/np.linalg.norm(out)
+ORIENT_DIRS = 160      # extra resting directions tried on top of each piece's own faces (spread over a sphere)
+H_COST = 5.0           # mm2 of support that one mm of extra print height is worth (low: supports matter more,
+                       #     the parts are wrapped in fibreglass so marks from supports do not)
+MIN_CONTACT = 1000.0   # a resting position must have at least this much (mm2) flat on the plate...
+MIN_MARGIN = 5.0       # ...and its centre of mass this far inside the base, so it cannot topple
+def _sphere(n):
+    i = np.arange(n) + 0.5; ph = np.arccos(1 - 2*i/n); th = np.pi*(1 + 5**0.5)*i
+    return np.c_[np.cos(th)*np.sin(ph), np.sin(th)*np.sin(ph), np.cos(ph)]
+def stable(V3):
+    """(flat area on the plate, how far the centre of mass is inside the base) of a piece already laid down."""
+    n = np.cross(V3[:,1]-V3[:,0], V3[:,2]-V3[:,0]); a = np.linalg.norm(n, axis=1)/2
+    bed = (n[:,2] < -0.98*2*a) & (V3[:,:,2].max(1) < 0.3)
+    area = a[bed].sum()
+    if area < MIN_CONTACT: return area, -1.0
+    vol = np.einsum('ij,ij->i', V3[:,0], np.cross(V3[:,1], V3[:,2]))/6
+    com = (vol[:,None]*V3.sum(1)/4).sum(0)/vol.sum()
+    H = hull2d(V3[bed].reshape(-1, 3)[:, :2])
+    if len(H) < 3: return area, -1.0
+    e = np.roll(H, -1, 0) - H; nn = np.c_[e[:,1], -e[:,0]]/np.linalg.norm(e, axis=1)[:,None]
+    return area, float(np.min(((H - com[:2])*nn).sum(1)))
 def orient(T, extra=()):
-    """Pick the resting face that needs the least support and fits the plate (extra: more directions to try)."""
+    """Lay the piece down needing the least support (each mm of height costs a little) that fits the plate and is
+    stable: flat on the plate on one of its own faces, exactly, with its weight over that base. (extra: more
+    directions to try)."""
     n = np.cross(T[:,1]-T[:,0], T[:,2]-T[:,0]); a = np.linalg.norm(n, axis=1)
     nu = n/np.maximum(a, 1e-12)[:,None]
     key = np.round(nu*6).astype(int)
     groups = {}
     for k_, ar, nv in zip(map(tuple, key), a, nu):
         g = groups.setdefault(k_, [0.0, np.zeros(3)]); g[0] += ar; g[1] += ar*nv
-    cands = [g[1]/np.linalg.norm(g[1]) for g in sorted(groups.values(), key=lambda g: -g[0])[:14]] + [np.asarray(e, float) for e in extra]
-    scored = sorted(((score(T, rot_to_down(d))[0], i, d) for i, d in enumerate(cands)), key=lambda t: t[0])
-    refined = []
-    for _, _, d in scored[:3]:
-        u = np.cross(d, [0.3, 0.5, 0.8]); u /= np.linalg.norm(u); v = np.cross(d, u)
-        for da in (-6, -3, 0, 3, 6):
-            for db in (-6, -3, 0, 3, 6):
-                dd = d + np.tan(np.radians(da))*u + np.tan(np.radians(db))*v
-                refined.append((score(T, rot_to_down(dd))[0], len(refined), dd))
-    for sc, _, d in sorted(refined + scored, key=lambda t: t[0]):
+    cands = ([g[1]/np.linalg.norm(g[1]) for g in sorted(groups.values(), key=lambda g: -g[0])[:14]]
+             + [np.asarray(e, float) for e in extra] + list(_sphere(ORIENT_DIRS)))
+    cands = np.unique(np.round([level(T, d, nu, a, tol=6.0) for d in cands], 6), axis=0)
+    scored = []
+    for d in cands:
+        sc, over, contact, hgt = score(T, rot_to_down(d))
+        if hgt > FIT_H: continue
+        scored.append((over + H_COST*hgt + (1e6 if contact < 150 else 0), len(scored), d))   # curved pieces: least bad
+    fallback = None
+    for sc, _, d in sorted(scored, key=lambda t: t[0]):
         R = rot_to_down(d)
         V = T.reshape(-1,3) @ R.T
         V -= V.min(0)
         yaw, w, dep, fits = best_yaw(V)
-        if fits and V[:,2].max() <= FIT_H:
-            c, s_ = np.cos(yaw), np.sin(yaw)
-            V = V @ np.array([[c, s_, 0], [-s_, c, 0], [0, 0, 1]])
-            V -= V.min(0)
-            _, over, contact, hgt = score(V.reshape(-1,3,3), np.eye(3))
-            return V.reshape(-1,3,3), dict(w=w, d=dep, h=hgt, support=over, contact=contact)
-    return None, None
+        if not fits: continue
+        c, s_ = np.cos(yaw), np.sin(yaw)
+        V = V @ np.array([[c, s_, 0], [-s_, c, 0], [0, 0, 1]])
+        V -= V.min(0)
+        V3 = V.reshape(-1,3,3)
+        _, over, contact, hgt = score(V3, np.eye(3))
+        out = V3, dict(w=w, d=dep, h=hgt, support=over, contact=contact)
+        if stable(V3)[1] >= MIN_MARGIN: return out
+        old = over + 20*hgt + 300*max(0, hgt - 80) + (1e6 if contact < 150 else 0)   # nothing stable: lie low, as before
+        if fallback is None or old < fallback[0]: fallback = (old, out)
+    return fallback[1] if fallback else (None, None)
 def mirror_piece(T):
     T = T.copy(); T[...,0] *= -1; T = T[:, [0,2,1]]
     V = T.reshape(-1,3); V -= V.min(0); return V.reshape(-1,3,3)
@@ -2303,35 +2343,27 @@ def overlap_counts(occ, mask):
     c = np.fft.irfft2(F * G, s=(H + h, W + w))
     return c[h-1:H, w-1:W]                            # valid offsets only
 def pack(items):
-    """Greedy bottom-left packing of parts onto as many plates as needed. Returns [(plate, name, T, x, y)]."""
+    """One part per plate, in the middle of the plate's usable area (largest part first). Returns
+    ([(plate, name, T, x, y)], number of plates)."""
     base = usable_grid()
     k = int(np.ceil(GAP/RES/2))
-    plates, placed = [], []
+    placed = []
     order = sorted(items, key=lambda it: -footprint(it[1]).sum())
-    for name, T in order:
-        done = False
-        for pi in range(len(plates) + 1):
-            fresh = pi == len(plates)
-            if fresh: plates.append(~base.copy())                   # True = blocked
-            occ = plates[pi]
-            best = None
-            for q in range(4):
-                Tq = rotz(T, q); fm = dilate(footprint(Tq), k)
-                cnt = overlap_counts(occ, fm)
-                if cnt is None: continue
-                ok = np.argwhere(cnt < 0.5)
-                if len(ok) == 0: continue
-                sc = ok[:, 0] * 1000 + ok[:, 1]                    # lowest row first, then leftmost
-                i = int(np.argmin(sc)); oy, ox = ok[i]
-                if best is None or sc[i] < best[0]: best = (sc[i], q, oy, ox, fm, Tq)
-            if best:
-                _, q, oy, ox, fm, Tq = best
-                occ[oy:oy+fm.shape[0], ox:ox+fm.shape[1]] |= fm
-                placed.append((pi, name, Tq, (ox + k)*RES, (oy + k)*RES)); done = True; break
-            if fresh:
-                plates.pop(); break                                   # does not fit even on an empty plate
-        if not done: sys.exit(f'{name} does not fit on the {PR_["name"]} plate')
-    return placed, len(plates)
+    for pi, (name, T) in enumerate(order):
+        best = None
+        for q in range(4):
+            Tq = rotz(T, q); fm = dilate(footprint(Tq), k)
+            cnt = overlap_counts(~base, fm)
+            if cnt is None: continue
+            ok = np.argwhere(cnt < 0.5)
+            if len(ok) == 0: continue
+            c = ok.mean(0)                                     # the middle of where it can go
+            i = int(np.argmin(((ok - c)**2).sum(1)))
+            if best is None or len(ok) > best[0]: best = (len(ok), Tq, *ok[i])
+        if best is None: sys.exit(f'{name} does not fit on the {PR_["name"]} plate')
+        _, Tq, oy, ox = best
+        placed.append((pi, name, Tq, (ox + k)*RES, (oy + k)*RES))
+    return placed, len(placed)
 
 # ======================= 3MF per wheel =======================
 MFDIR = os.path.join(OUT, '3mf')

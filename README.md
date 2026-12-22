@@ -1,6 +1,6 @@
 # HAkit
 
-Design 3D-printable **fender flares, a front bumper lip and a roof visor for the Honda Acty truck (HA3 / HA4)**. You see them on
+Design 3D-printable **fender flares and a front bumper lip for the Honda Acty truck (HA3 / HA4)**. You see them on
 a 3D scan of the truck and get print-ready **Bambu Studio 3MF files**: pieces already split to fit your printer,
 turned to the stable printing side that needs the fewest supports, one piece per plate.
 
@@ -22,11 +22,6 @@ turned to the stable printing side that needs the fewest supports, one piece per
   front flares end at the bottom of the arch instead.
 
   ![The under-lip rounding up into the front flare](docs/seam.png)
-- **Roof visor.** A thin, hollow shelf along the roof's front edge, out over the top of the windscreen, with a
-  level front edge that thins to a fine lip and comes to a shallow point in the middle, rounded corners, and
-  ends that roll down with the roof's rounded edges into an end plate and leg onto each A-pillar.
-  Set how far it reaches forward, its depth, slope, front kick, thickness, corner radius and the point. It prints in pieces
-  standing on end, with no supports, joined by keyed sleeves, and mounts with tape on the roof and A-pillars.
 - **Wheels and tyres.** Enter tyre width, aspect ratio, wheel diameter, wheel width, offset (ET) and spacer
   thickness. The tyres are drawn on the truck, and the app tells you:
   - how far the flares cover the tyre (or how far it pokes out);

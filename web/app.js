@@ -48,8 +48,11 @@ function setStatus(kind, text) {
   el.title = text;
 }
 let toastTimer = null;
-function toast(html, ms = 0) {
+let toastIsError = false;
+function toast(html, ms = 0, error = false) {
   const t = $('#toast');
+  toastIsError = error;
+  t.classList.toggle('info', !error);
   t.innerHTML = html;
   t.hidden = false;
   clearTimeout(toastTimer);
@@ -192,11 +195,11 @@ async function refresh() {
   if (p.error) {
     state.error = p.error;
     setStatus('err', 'Not possible: ' + p.error);
-    toast(`<b>Not possible with these settings.</b> ${escapeHTML(p.error)}`);
+    toast(`<b>Not possible with these settings.</b> ${escapeHTML(p.error)}`, 0, true);
     drawSection();
     return;
   }
-  state.error = null; hideToast();
+  state.error = null; if (toastIsError) hideToast();
   state.data = p.data;
   drawSection();
   updateFit();
@@ -593,12 +596,17 @@ function drawSection() {
   el('polygon', { points: prof.map(P).join(' '), class: 'sec-prof' });
   if (state.drag) el('polygon', { points: live.pts.map(P).join(' '), class: 'sec-live' });
   // mounting detail
-  if (d && !state.drag && !rearTab && v.HOLES_PER_SEG > 0) {
+  const clips = v.CLIP_SPACING > 0;
+  if (d && !state.drag && !rearTab) {
     if (d.foot) {
       const [s0, s1, thk, cs] = d.foot, r = v.HOLE_D / 2;
       el('line', { x1: X(0), y1: Y(s1), x2: X(0), y2: Y(s0), class: 'sec-tape' });
-      el('rect', { x: X(-14), y: Y(cs + r * 0.7), width: X(thk + 0.5) - X(-14), height: Y(cs - r * 0.7) - Y(cs + r * 0.7), class: 'sec-clip' });
-      el('rect', { x: X(thk), y: Y(cs + r * 1.7), width: X(thk + 2.5) - X(thk), height: Y(cs - r * 1.7) - Y(cs + r * 1.7), class: 'sec-clip' });
+      if (clips) {
+        // the clip head's pocket in the fill, open to the slot under the lip
+        if (d.pocket) el('polygon', { points: d.pocket.map(P).join(' '), class: 'sec-pocket' });
+        el('rect', { x: X(-14), y: Y(cs + r * 0.7), width: X(thk + 0.5) - X(-14), height: Y(cs - r * 0.7) - Y(cs + r * 0.7), class: 'sec-clip' });
+        el('rect', { x: X(thk), y: Y(cs + r * 1.7), width: X(thk + 2.5) - X(thk), height: Y(cs - r * 1.7) - Y(cs + r * 1.7), class: 'sec-clip' });
+      }
     }
   }
   // dimension: stands out
@@ -609,7 +617,7 @@ function drawSection() {
   info.textContent = rearTab ? 'steeper face to clear a folded-flat bed side' : `face ${fmt(v.FACE_ANGLE, { step: 1 })}° · curve ${v.FACE_C1 >= 0 ? '+' : ''}${v.FACE_C1} / ${v.FACE_C2 >= 0 ? '+' : ''}${v.FACE_C2} mm`;
   $('#section-hint').textContent = rearTab
     ? 'Along the top of the rear flare the face is steeper so it fits under a bed side folded out flat.'
-    : (v.HOLES_PER_SEG > 0 ? 'Drag the handles to shape the face · red = tape on the mounting foot, yellow = trim clip' : 'Drag the handles to shape the face');
+    : 'Drag the handles to shape the face · red = tape' + (clips ? ', yellow = trim clip' : '');
   if (!editable) return;
   // handles
   const sh = live.shape;
@@ -695,6 +703,12 @@ function updateSummary() {
   const mat = (ctlDefs.MATERIAL?.options || []).find((o) => o.value === v.MATERIAL)?.label || '';
   $('#make-summary').innerHTML = items.map(([k, label, ok]) => `<span class="chip ${v[k] && ok ? '' : 'off'}">${label}</span>`).join('') +
     `<span class="chip">${printer} · ${mat}</span>`;
+  $('#tip-support').textContent = v.SOLID
+    ? 'Each piece lies flat on its back and needs few supports. The filled inside prints as sparse infill.'
+    : 'Each piece is already turned to its best side, with tree supports inside the open underside.';
+  $('#tip-clips').textContent = !(v.CLIP_SPACING > 0) ? 'Put tape along the back of each piece, then press it onto the body.'
+    : (v.SOLID ? 'Push the trim clips into their pockets from under the lip' : 'Push the trim clips into the mounting foot') +
+      ', put tape along the back, then press on over holes drilled in the body.';
 }
 
 function fmtSize(n) { return n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' kB'; }
@@ -725,13 +739,15 @@ async function loadFiles() {
 $('#btn-folder').onclick = () => postJSON('/api/open', {});
 
 let jobPoll = null;
-$('#btn-make').onclick = async () => {
-  const j = await postJSON('/api/generate', { values: state.values });
-  if (j.error) { toast(escapeHTML(j.error), 4000); return; }
+$('#btn-make').onclick = () => makeFiles(false);
+$('#btn-test').onclick = () => makeFiles(true);
+async function makeFiles(test) {
+  const j = await postJSON('/api/generate', { values: state.values, test });
+  if (j.error) { toast(escapeHTML(j.error), 4000, true); return; }
   freshSince = Date.now() / 1000 - 2;
   $('#log').hidden = false; $('#log').innerHTML = '';
   $('#progress').hidden = false;
-  $('#btn-make').disabled = true; $('#btn-make').textContent = 'Making the files…';
+  $('#btn-make').disabled = true; $('#btn-test').disabled = true; $('#btn-make').textContent = 'Making the files…';
   $('#btn-cancel').hidden = false;
   let since = 0;
   clearInterval(jobPoll);
@@ -754,13 +770,14 @@ $('#btn-make').onclick = async () => {
       clearInterval(jobPoll);
       $('#progress').hidden = true;
       $('#btn-cancel').hidden = true;
-      $('#btn-make').disabled = false; $('#btn-make').textContent = 'Make the 3MF files';
-      if (s.ok) { setStatus('ok', 'Print files ready'); }
-      else { toast(`<b>Could not make the files.</b> ${escapeHTML(s.error || '')}`, 8000); }
+      $('#btn-make').disabled = false; $('#btn-test').disabled = false; $('#btn-make').textContent = 'Make the 3MF files';
+      if (s.ok) { setStatus('ok', test ? 'Fit test piece ready' : 'Print files ready'); }
+      else if (s.stopped) { toast('Stopped. No files were changed.', 4000); }
+      else { toast(`<b>Could not make the files.</b> ${escapeHTML(s.error || '')}`, 8000, true); }
       loadFiles();
     }
   }, 600);
-};
+}
 $('#btn-cancel').onclick = () => postJSON('/api/cancel', {});
 
 // ------------------------------------------------------------------ settings import / export / reset
@@ -779,12 +796,15 @@ $('#file-import').onchange = async (e) => {
     for (const k of Object.keys(state.schema.defaults)) if (k in vals && isFinite(+vals[k])) state.values[k] = snap(k, +vals[k]);
     syncSidebar(); state.xf = null; drawSection(); schedule(0);
     toast('Settings loaded.', 2500);
-  } catch (err) { toast('That file is not a settings file.', 4000); }
+  } catch (err) { toast('That file is not a settings file.', 4000, true); }
   e.target.value = '';
 };
 $('#btn-reset').onclick = () => {
-  state.values = { ...state.schema.defaults };
-  syncSidebar(); state.xf = null; drawSection(); schedule(0);
+  const before = { ...state.values };
+  const use = (vals) => { state.values = { ...vals }; syncSidebar(); state.xf = null; drawSection(); schedule(0); };
+  use(state.schema.defaults);
+  toast('Back to the default design. <button class="btn small" id="btn-undo">Undo</button>', 20000);
+  $('#btn-undo').onclick = () => { hideToast(); use(before); };
 };
 
 // ------------------------------------------------------------------ view buttons, colours, picture
@@ -828,7 +848,7 @@ async function start() {
     const r = await fetch('/api/body');
     viewer.setBody(await r.arrayBuffer());
   } catch (e) {
-    toast('Could not load the truck scan.', 5000);
+    toast('Could not load the truck scan.', 5000, true);
   }
   viewer.setPaint(paint);
   $('#loading').classList.add('gone');

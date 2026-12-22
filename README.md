@@ -28,8 +28,7 @@ turned to the stable printing side that needs the fewest supports, one piece per
   - how much room there is above the tyre, and how far off your speedo will read.
 
   One click makes the flares stand out far enough to cover the tyres. The rear flares keep clear of the tyres too.
-- **Hidden mounting.** Each flare sits on a mounting foot against the body with push-in trim clips and tape, like
-  OEM parts. The bumper lip mounts the same way on a tab under the bumper. Nothing shows from outside.
+- **Hidden mounting.** Each flare sits flat against the body on push-in trim clips and tape, like OEM parts. The bumper lip mounts the same way on a tab under the bumper. Nothing shows from outside.
 - **Ready-to-print 3MFs.** Each flare piece is filled down to the body line (the slicer prints that as sparse
   infill), so it lies exactly flat on its back and needs next to no supports. Clips get a pocket each, reached from
   under the lip. Pieces join with a dovetail tongue on the back that holds them in line while the glue sets. Printer and filament settings are filled in for the Bambu Lab P2S, H2C or H3C with PETG HF or ASA.
@@ -54,14 +53,19 @@ printer settings.
 
 ## Using it
 
-1. **Profile:** drag the handles in the cross-section, bottom left of the 3D view:
+1. **Profile:** drag the handles in the cross-section, in the Profile card of the side panel:
    - square handle: face angle;
    - round handles: the curve;
    - diamond: how far it stands out, and how far the lip hangs into the opening.
 2. **Wheels & tyres:** enter your setup and check the coverage readout.
 3. **Bumper lip:** turn it on or off, and set the gap under the door and the mounting tab.
-4. **Make print files:** choose the printer, filament and which parts to make. You get one 3MF per flare (and one
-   for the lip) in the `3mf` folder. Open them in Bambu Studio and print.
+4. **Make print files:** choose the printer and filament, and which parts to make, in the Print card, then press
+   **Make print files**. Start with **Make a fit test piece**: two small parts to try the glue joint and a trim clip
+   before you print the big pieces. Then make the real ones. You get one 3MF per flare (and one for the lip) in the
+   `3mf` folder. Open them in Bambu Studio and print.
+
+Only the files you make again are replaced. If you saved your own changes over one in Bambu Studio, your version is
+kept next to it as a "saved copy".
 
 **Export** saves your design as a small `.json` file you can share with other Acty owners. **Import** loads one.
 
@@ -81,7 +85,7 @@ printer settings.
 | --- | --- |
 | `app.py` | Local web server for the app (Python standard library only) |
 | `web/` | The app's page: three.js viewer and profile editor |
-| `source/make_flare.py` | The generator: geometry, splitting, plate layout and 3MF writing. Also runs from the command line: `python source/make_flare.py . --set FLARE_OUT=50` |
+| `source/make_flare.py` | The generator: geometry, splitting, plate layout and 3MF writing. Also runs from the command line: `python source/make_flare.py . --set FLARE_OUT=50` (add `--fit-test` for only the test piece) |
 | `source/*.npy` | Measurements from the scan (body mesh, arch, bumper lip line) |
 | `tools/` | `measure_lip.py` (re-measures the bumper line from the scan), `check_3mf.py` (checks every part in a 3MF is one clean solid, as a slicer reads it) |
 | `legacy/` | The older desktop (Tk) window |

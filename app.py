@@ -298,16 +298,16 @@ def body_bin():
 # Generating the 3MFs runs as a background job; the page polls it for progress.
 # ---------------------------------------------------------------------------------------------------------
 class Job:
-    def __init__(self, values):
+    def __init__(self, values, test=False):
         self.id = uuid.uuid4().hex[:8]
         self.log, self.done, self.ok, self.error = [], False, False, None
         self.started = time.time()
-        self.proc = None
-        threading.Thread(target=self.run, args=(values,), daemon=True).start()
+        self.proc, self.stopped = None, False
+        threading.Thread(target=self.run, args=(values, test), daemon=True).start()
 
-    def run(self, values):
+    def run(self, values, test):
         try:
-            self.proc = subprocess.Popen([sys.executable, '-u', SCRIPT, HERE] + gen_args(values), cwd=SRC,
+            self.proc = subprocess.Popen([sys.executable, '-u', SCRIPT, HERE] + (['--fit-test'] if test else []) + gen_args(values), cwd=SRC,
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                          creationflags=NO_WINDOW, bufsize=1)
             for line in self.proc.stdout:
@@ -321,7 +321,7 @@ class Job:
         self.done = True
 
     def state(self, since=0):
-        return {'id': self.id, 'done': self.done, 'ok': self.ok, 'error': self.error,
+        return {'id': self.id, 'done': self.done, 'ok': self.ok, 'error': self.error, 'stopped': self.stopped,
                 'log': self.log[since:], 'next': len(self.log), 'elapsed': round(time.time() - self.started, 1)}
 
 
@@ -441,10 +441,11 @@ class Handler(BaseHTTPRequestHandler):
             if JOB and not JOB.done:
                 return self.send(409, {'error': 'Already making the files'})
             save_settings(values)
-            JOB = Job(values)
+            JOB = Job(values, test=bool(req.get('test')))
             return self.send(200, JOB.state())
         if path == '/api/cancel':
             if JOB and not JOB.done and JOB.proc:
+                JOB.stopped = True
                 JOB.proc.kill()
             return self.send(200, {'ok': True})
         if path == '/api/open':

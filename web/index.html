@@ -108,7 +108,7 @@
       <div class="drawer-head">
         <div>
           <div class="drawer-title">Print files</div>
-          <div class="drawer-sub" id="drawer-sub">Bambu Studio 3MF, one per flare, pieces laid out on plates</div>
+          <div class="drawer-sub" id="drawer-sub">Bambu Studio 3MF, one file per flare, one piece per plate</div>
         </div>
         <button class="icon-btn" id="btn-close-drawer" title="Close">
           <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
@@ -122,6 +122,10 @@
             <button class="btn primary wide" id="btn-make">Make the 3MF files</button>
             <button class="btn ghost" id="btn-cancel" hidden>Stop</button>
           </div>
+          <div class="test-row">
+            <button class="btn small ghost" id="btn-test">Make a fit test piece</button>
+            <span>Two small parts to try the glue joint and a clip before you print the big pieces.</span>
+          </div>
         </div>
         <div class="log" id="log" hidden></div>
         <div class="files-head">
@@ -132,9 +136,10 @@
         <div class="tips">
           <b>Printing tips</b>
           <ul>
-            <li>Each piece is already turned to its best side with tree supports inside the open underside.</li>
+            <li id="tip-support"></li>
+            <li>Only the files you make again are replaced. If you saved over one in Bambu Studio, your version is kept as a “saved copy”.</li>
             <li>PETG HF prints easily; ASA lasts best in the sun.</li>
-            <li>Push the trim clips into the mounting foot, put tape along the foot, then press on over holes drilled in the body.</li>
+            <li id="tip-clips"></li>
           </ul>
         </div>
       </div>

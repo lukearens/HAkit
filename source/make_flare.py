@@ -1,14 +1,16 @@
 """Fender flare generator for Honda Acty HA3/HA4 (front and rear), fitted to actyHA3.stl.
 Output STLs are in millimetres. Truck coords: x = lateral (+ = right side), y = length (- = front), z = up.
 
-usage: make_flare.py [OUTPUT_FOLDER] [--set NAME=VALUE ...] [--profile-only]
+usage: make_flare.py [OUTPUT_FOLDER] [--set NAME=VALUE ...] [--profile-only | --fit-test]
+--fit-test makes only a small two-part test piece (one print joint, one clip hole) with the same settings.
 """
-import numpy as np, struct, os, sys, json, glob
+import numpy as np, struct, os, sys, json, glob, hashlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import face_shape
 _args = sys.argv[1:]
 PROFILE_ONLY = '--profile-only' in _args
+FIT_TEST = '--fit-test' in _args
 _sets = [_args[i+1] for i, a in enumerate(_args) if a == '--set']
 MESH_OUT = _args[_args.index('--mesh') + 1] if '--mesh' in _args else None   # 3/4 view: write the shapes, nothing else
 _pos = [a for i, a in enumerate(_args) if not a.startswith('--') and (i == 0 or _args[i-1] not in ('--set', '--mesh'))]
@@ -1143,10 +1145,10 @@ def stable(V3):
     if len(H) < 3: return area, -1.0
     e = np.roll(H, -1, 0) - H; nn = np.c_[e[:,1], -e[:,0]]/np.linalg.norm(e, axis=1)[:,None]
     return area, float(np.min(((H - com[:2])*nn).sum(1)))
-def orient(T, extra=()):
+def orient(T, down=None):
     """Lay the piece down needing the least support (each mm of height costs a little) that fits the plate and is
-    stable: flat on the plate on one of its own faces, exactly, with its weight over that base. (extra: more
-    directions to try)."""
+    stable: flat on the plate on one of its own faces, exactly, with its weight over that base. (down: use
+    this resting direction instead.)"""
     n = np.cross(T[:,1]-T[:,0], T[:,2]-T[:,0]); a = np.linalg.norm(n, axis=1)
     nu = n/np.maximum(a, 1e-12)[:,None]
     key = np.round(nu*6).astype(int)
@@ -1154,7 +1156,7 @@ def orient(T, extra=()):
     for k_, ar, nv in zip(map(tuple, key), a, nu):
         g = groups.setdefault(k_, [0.0, np.zeros(3)]); g[0] += ar; g[1] += ar*nv
     cands = ([g[1]/np.linalg.norm(g[1]) for g in sorted(groups.values(), key=lambda g: -g[0])[:14]]
-             + [np.asarray(e, float) for e in extra] + list(_sphere(ORIENT_DIRS)))
+             + list(_sphere(ORIENT_DIRS))) if down is None else [np.asarray(down, float)]
     cands = np.unique(np.round([level(T, d, nu, a, tol=6.0) for d in cands], 6), axis=0)
     scored = []
     for d in cands:
@@ -1559,12 +1561,21 @@ if PROFILE_ONLY:
         cs = getattr(sw, 'clip_s', None)
         return [[*np.round(sw.P[i] + (CLIP_S if cs is None else cs[i])*sw.n[i], 1).tolist(), 'clip']
                 for i in POCKETS[name]]
+    def clip_pocket_outline():
+        """The clip pocket seen in the cross-section, cut through the middle of the clip (as apply_clip_holes cuts it)."""
+        if not SOLID or CLIP_SPACING <= 0: return None
+        hh = min(CLIP_POCKET/2*np.tan(np.radians(INNER_ANGLE)), 3*CLIP_HEAD)
+        r = mf.CrossSection.square([REACH_IN + 5.0 + CLIP_S + HOLE_D/2 + 8.0, hh]).translate([-REACH_IN - 5.0, THK])
+        q = r ^ mf.CrossSection([FILLED[id(fprof)]], mf.FillRule.EvenOdd).offset(-THK, mf.JoinType.Miter)
+        polys = q.to_polygons()
+        return np.round(max(polys, key=lambda p_: abs(polyarea(np.asarray(p_)))), 2).tolist() if polys else None
     F_ = front_profile.shape
     fx = fixings(front, preview_cuts(front, 0, I_HI, 1, BODY_CAPS), ok_front, 'front_body') + \
          fixings(front, preview_cuts(front, I_LO, NSF - 1, SEGMENTS, DOOR_CAPS), ok_front, 'front_door')
     data = {'front_profile': fprof.round(2).tolist(), 'front_band': band(front),
             'front_wheel': FRONT_WHEEL.tolist(),
-            'foot': [*front_profile.foot, THK, CLIP_S], 'lip_bottom': front_profile.lip_bottom,
+            'foot': [*front_profile.foot, THK, CLIP_S],
+            'pocket': clip_pocket_outline(), 'lip_bottom': front_profile.lip_bottom,
             'shape': {k: np.round(F_[k], 2).tolist() for k in ('B', 'C1', 'C2', 'T', 'lip', 'Cc')},
             'leg_angle': R_LEG_ANGLE,
             'door': {'z': DOOR_Z, 'gap': DOOR_GAP, 'cut': door_cut_line(),
@@ -1591,7 +1602,8 @@ def mirror(T): T = T.copy(); T[...,0] *= -1; return T[:, [0,2,1]]
 WHEELS = [('FRONT_LEFT', WHEEL_FL), ('FRONT_RIGHT', WHEEL_FR), ('REAR_LEFT', WHEEL_RL), ('REAR_RIGHT', WHEEL_RR)]
 want = [w for w, on in WHEELS if on and (FRONT if w.startswith('FRONT') else REAR)]
 want_lip = bool(FRONT_LIP and WHEEL_LIP)
-if not want and not want_lip: sys.exit('Nothing selected to make')
+if FIT_TEST: want, want_lip = [], False
+elif not want and not want_lip: sys.exit('Nothing selected to make')
 want_front = any(w.startswith('FRONT') for w in want) and FRONT
 want_rear = any(w.startswith('REAR') for w in want) and REAR
 mat = ['PETG HF', 'ASA'][int(MATERIAL)]
@@ -1603,6 +1615,25 @@ def sup_text(info):
             f'tree supports inside the open underside (~{info["support"]/100:.0f} cm2 of overhang)')
 
 per_wheel = {}
+TEST_A, TEST_B = 60.0, 45.0      # the fit test piece: lengths of its two parts (mm)
+def fit_test():
+    """A short straight length of flare in two parts, with the real cross-section, print joint, clip hole and clip
+    pocket: a quick print to try the glue joint and the clips before printing the big pieces."""
+    y = np.arange(0.0, TEST_A + TEST_B + 0.1, 2.5); n = len(y); c = int(np.searchsorted(y, TEST_A - 1e-6))
+    sw = Sweep(np.c_[y, np.zeros(n)], np.tile([0.0, 1.0], (n, 1)), np.zeros(n), [fp(1.0)]*n)
+    sw.clip_s = np.full(n, CLIP_S)
+    Ta, Tb = add_joint(sw, 0, c, n - 1, sw.build(0, c), sw.build(c, n - 1))
+    if CLIP_SPACING > 0: Ta = apply_clip_holes(Ta, [int(np.searchsorted(y, TEST_A/2 - 5.0))], sw)
+    out = []
+    for name, T in (('Fit test A (clip hole)' if CLIP_SPACING > 0 else 'Fit test A', Ta), ('Fit test B', Tb)):
+        P, info = orient(T, (-1.0, 0, 0) if SOLID else None)    # on their backs, as the real pieces print
+        if P is None: sys.exit(f'The fit test piece does not fit on the {PR_["name"]} plate')
+        print(f'  {name}: {info["w"]:.0f} x {info["d"]:.0f} x {info["h"]:.0f} mm, {sup_text(info)}')
+        out.append((name, P))
+    return out
+if FIT_TEST:
+    print('FIT TEST: two short parts on one plate. Slide them together dry, then push a trim clip in through the slot.')
+    per_wheel['FIT_TEST'] = fit_test()
 if want_front:
     pb, cb = split_run(front, 0, I_HI, 'Front flare (cab part)', pocket_choice('front_body', front, ok_front),
                        caps=BODY_CAPS, post=front_post('body'), keep=keep_front('body'))
@@ -1709,10 +1740,11 @@ def overlap_counts(occ, mask):
     G = np.fft.rfft2(mask[::-1, ::-1].astype(float), s=(H + h, W + w))
     c = np.fft.irfft2(F * G, s=(H + h, W + w))
     return c[h-1:H, w-1:W]                            # valid offsets only
-def pack(items):
-    """One part per plate, in the middle of the plate's usable area (largest part first). Returns
+def pack(items, together=False):
+    """One part per plate, in the middle of the plate's usable area (largest part first); or all together on one
+    plate, close to the middle. Returns
     ([(plate, name, T, x, y)], number of plates)."""
-    base = usable_grid()
+    taken = ~usable_grid()
     k = int(np.ceil(GAP/RES/2))
     placed = []
     order = sorted(items, key=lambda it: -footprint(it[1]).sum())
@@ -1720,17 +1752,21 @@ def pack(items):
         best = None
         for q in range(4):
             Tq = rotz(T, q); fm = dilate(footprint(Tq), k)
-            cnt = overlap_counts(~base, fm)
+            cnt = overlap_counts(taken, fm)
             if cnt is None: continue
             ok = np.argwhere(cnt < 0.5)
             if len(ok) == 0: continue
-            c = ok.mean(0)                                     # the middle of where it can go
+            c = (ok.mean(0) if not together else                # the middle of where it can go / of the plate
+                 np.argwhere(usable_grid()).mean(0) - np.array(fm.shape)/2)
             i = int(np.argmin(((ok - c)**2).sum(1)))
             if best is None or len(ok) > best[0]: best = (len(ok), Tq, *ok[i])
         if best is None: sys.exit(f'{name} does not fit on the {PR_["name"]} plate')
         _, Tq, oy, ox = best
-        placed.append((pi, name, Tq, (ox + k)*RES, (oy + k)*RES))
-    return placed, len(placed)
+        if together:
+            fm = dilate(footprint(Tq), k); taken = taken.copy()
+            taken[oy:oy + fm.shape[0], ox:ox + fm.shape[1]] |= fm
+        placed.append((0 if together else pi, name, Tq, (ox + k)*RES, (oy + k)*RES))
+    return placed, 1 if together else len(placed)
 
 # ======================= 3MF per wheel =======================
 MFDIR = os.path.join(OUT, '3mf')
@@ -1738,7 +1774,7 @@ os.makedirs(MFDIR, exist_ok=True)
 # only the 3MF files are written; clear out loose STLs that older versions left behind
 for d_ in ('print_pieces', 'print_segments'):
     if os.path.isdir(os.path.join(OUT, d_)): shutil.rmtree(os.path.join(OUT, d_), ignore_errors=True)
-for p in glob.glob(os.path.join(OUT, 'acty_*_flare_*_full.stl')) + glob.glob(os.path.join(MFDIR, '*.3mf')): os.remove(p)   # fresh set each build
+for p in glob.glob(os.path.join(OUT, 'acty_*_flare_*_full.stl')): os.remove(p)
 EXE = next((e for e in (os.path.join(BBL, 'bambu-studio.exe'), os.path.join(BBL, 'MacOS', 'BambuStudio'),
                         os.path.join(BBL, 'bin', 'bambu-studio'), os.path.join(BBL, 'bambu-studio')) if os.path.exists(e)),
            os.path.join(BBL, 'bambu-studio.exe'))
@@ -1829,7 +1865,7 @@ def mesh_xml(T):
     vs = '\n'.join(f'     <vertex x="{a:.6f}" y="{b:.6f}" z="{c_:.6f}"/>' for a, b, c_ in uniq)
     ts = '\n'.join(f'     <triangle v1="{a}" v2="{b}" v3="{c_}"/>' for a, b, c_ in F)
     return vs, ts, len(F)
-def write_bambu_3mf(path, placed, nplates):
+def write_bambu_3mf(path, placed, nplates, title):
     NS_ = ('xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
            'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" '
            'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p"')
@@ -1867,7 +1903,7 @@ def write_bambu_3mf(path, placed, nplates):
              f' {app if settings_cfg else "<metadata name=\"Application\">BambuStudio-02.08.00.00</metadata>"}\n'
              f' <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
              f' <metadata name="CreationDate">{today}</metadata>\n <metadata name="ModificationDate">{today}</metadata>\n'
-             f' <metadata name="Title">{os.path.splitext(os.path.basename(path))[0]}</metadata>\n'
+             f' <metadata name="Title">{title}</metadata>\n'
              f' <resources>\n' + '\n'.join(res) + f'\n </resources>\n <build p:UUID="{uuid.uuid4()}">\n' +
              '\n'.join(build) + '\n </build>\n</model>\n')
     plate_xml = []
@@ -1894,11 +1930,40 @@ def write_bambu_3mf(path, placed, nplates):
             z.writestr('Metadata/slice_info.config', client)
         z.writestr('Metadata/filament_sequence.json', json.dumps({f'plate_{i+1}': {"nozzle_sequence": [], "optimal_assignment": [], "sequence": []} for i in range(nplates)}))
 
+# Files already in the 3mf folder are left alone, except the ones being made again now. Those are swapped in only once
+# all of them are ready, so stopping part-way loses nothing. A file that is no longer as this program wrote it (saved
+# over from Bambu Studio, say) is renamed and kept, not replaced: LEDGER holds a checksum of each file written.
+LEDGER = os.path.join(MFDIR, '.hakit.json')
+def _sha(path):
+    with open(path, 'rb') as f: return hashlib.sha256(f.read()).hexdigest()
+def _ledger():
+    try:
+        with open(LEDGER, encoding='utf-8') as f: d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError): return {}
+def put_in_place(tmp, out3):
+    name = os.path.basename(out3); led = _ledger()
+    try:
+        if os.path.exists(out3) and _sha(out3) != led.get(name):
+            stem = os.path.splitext(out3)[0]; k = 1
+            while os.path.exists(kept := f'{stem} (saved copy{"" if k == 1 else f" {k}"}).3mf'): k += 1
+            os.rename(out3, kept)
+            print(f'  note: {name} was changed since it was made (or is from an older version), so it was kept as '
+                  f'{os.path.basename(kept)}')
+        os.replace(tmp, out3)
+    except PermissionError:
+        sys.exit(f'Could not replace {name}: it is open in another program. Close it there and try again.')
+    led[name] = _sha(out3)
+    with open(LEDGER, 'w', encoding='utf-8') as f: json.dump(led, f, indent=1)
+for p in glob.glob(os.path.join(MFDIR, 'Acty_*.3mf.part')): os.remove(p)      # left by a build that was stopped
+ready = []
 for wheel, items in per_wheel.items():
-    placed, nplates = pack(items)
+    placed, nplates = pack(items, together=wheel == 'FIT_TEST')
     out3 = os.path.join(MFDIR, f'Acty_{wheel}_{PR_["name"]}.3mf')
-    write_bambu_3mf(out3, placed, nplates)
+    write_bambu_3mf(out3 + '.part', placed, nplates, os.path.splitext(os.path.basename(out3))[0])
+    ready.append(out3)
     print(f'{wheel}: {len(items)} parts on {nplates} plate(s) -> 3mf\\{os.path.basename(out3)}')
+for out3 in ready: put_in_place(out3 + '.part', out3)
 if os.environ.get('ACTY_KEEP'): print('work folder', work)
 else: shutil.rmtree(work, ignore_errors=True)
 print('Done.')

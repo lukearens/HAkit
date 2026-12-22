@@ -29,6 +29,9 @@ turned to the stable printing side that needs the fewest supports, one piece per
 
   One click makes the flares stand out far enough to cover the tyres. The rear flares keep clear of the tyres too.
 - **Hidden mounting.** Each flare sits flat against the body on push-in trim clips and tape, like OEM parts. The bumper lip mounts the same way on a tab under the bumper. Nothing shows from outside.
+- **Room for fiberglass.** Wrapping the parts? Set **Fiberglass allowance** in the Print card to the thickness of the
+  finished layer. The gaps at the door and under a folded-flat bed side are printed that much wider, so they come out
+  right after wrapping.
 - **Ready-to-print 3MFs.** Each flare piece is filled down to the body line (the slicer prints that as sparse
   infill), so it lies exactly flat on its back and needs next to no supports. Clips get a pocket each, reached from
   under the lip. Pieces join with a dovetail tongue on the back that holds them in line while the glue sets. Printer and filament settings are filled in for the Bambu Lab P2S, H2C or H3C with PETG HF or ASA.

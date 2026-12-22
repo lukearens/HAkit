@@ -81,6 +81,9 @@ PRINTER       = 0      # 0 = Bambu Lab P2S, 1 = H2C, 2 = H3C
 MATERIAL      = 0      # 0 = PETG HF (change filament in Bambu Studio if you want another)
 WHEEL_FL, WHEEL_FR, WHEEL_RL, WHEEL_RR = 1, 1, 1, 1   # which wheels to make 3MFs for
 WHEEL_LIP     = 1      # make the 3MF for the bumper lip (both halves)
+GLASS         = 0.0    # fiberglass allowance: how thick a layer goes on the outside after printing. The parts keep their
+                       #     shape; the gaps they need (door line, under the door, folded-flat bed side) are made wider
+                       #     by it, so they are as set once the parts are wrapped
 SHOW_SEAMS    = 0      # the app only: draw where the printed pieces join (no effect on the parts)
 # older names still accepted from saved settings
 FLANGE_W, LIP_DROP, ANG0, ANG1, R_FLARE_OUT, R_LEG_BOTTOM, R_GAP, R_LEG_KICK = 30.0, 14.0, 8.0, 176.0, 45.0, 300.0, 40.0, 0.0
@@ -96,6 +99,8 @@ for _kv in _sets:   # overrides from the UI / command line, e.g. --set FLARE_OUT
 R_FLARE_OUT = FLARE_OUT        # front and rear always stand out the same
 # keep settings that depend on each other in range (the window does this too)
 REACH_IN = max(REACH_IN, 5.0)
+GLASS = max(GLASS, 0.0)
+SEAM_GAP += GLASS              # as printed: the glass on the lip's top takes it back to the gap that was set
 FACE_ANGLE = float(np.clip(FACE_ANGLE, 15, 70))
 
 # ======================= measured from the scan (mm) =======================
@@ -668,7 +673,7 @@ def apply_fixings(T, ics, sw):
 # legs are as wide as those strips at every height and end square, level with the strips' bottoms. Along the
 # top run there is little room under a bed side folded out flat, so the face is steeper there. The tyre's outer
 # sidewall is ~8 mm inboard of the body line the flare sits on, so it moves up and down past it, never into it.
-R_TOP = min(FLAT_SIDE_Z - R_FOLD_CLEAR, HINGE_Z_BOT) - 2.0   # highest point of the rear flare
+R_TOP = min(FLAT_SIDE_Z - R_FOLD_CLEAR, HINGE_Z_BOT) - 2.0 - GLASS   # highest point of the rear flare (as printed)
 XB_R = SILL_X + 0.8
 TYRE_X_R = FIT['outer_x']                # outer sidewall of the rear tyre (stock 685, scan)
 S_B = float(front_profile.outer[0, 0])   # how far the profile reaches onto the body at full size
@@ -855,7 +860,7 @@ _clip_fits_F = np.array([CLIPS[id(p)][1] for p in front.profs])
 # way: level along the shut line behind the arch, then straight down through the lip where the shut line
 # meets the arch - with the same gap as the door. The door hinges at the front, so its piece swings out
 # and slightly forward, away from the piece on the cab, never into it.
-DOOR_Z, DOOR_GAP = 546.8, 3.0
+DOOR_Z, DOOR_GAP = 546.8, 3.0 + 2*GLASS   # (both sides of the door line get wrapped)
 DOOR_REAR_Y, DOOR_FRONT_Y, DOOR_BOTTOM_Z = -387.0, -1432.0, 278.0
 EASE = [(0.5, 0.9), (1.0, 0.3)]          # rounded-over outer edges at the joint: (distance from the cut face, depth)
 G2 = DOOR_GAP / 2
@@ -873,7 +878,7 @@ if tapF[max(I_LO - 8, 0)] < 1 - 1e-9:
 _door_clear = 25.0
 ok_front = (tapF >= 1 - 1e-9) & (sbF >= S_B - 0.25) & _clip_fits_F & ((front.arc < front.arc[I_LO] - _door_clear) | (front.arc > front.arc[I_HI] + _door_clear))
 if FRONT_LIP:   # only where the clip hole stays on the door's piece (above the bottom of the door)
-    ok_front &= front.P[:, 1] + front.clip_s*front.n[:, 1] - HOLE_D/2 - 3 >= Zb
+    ok_front &= front.P[:, 1] + front.clip_s*front.n[:, 1] - HOLE_D/2 - 3 >= Zb + GLASS
 _ease_sweeps = {}
 def _inset_sweep(c):
     """The flare's outer shape shrunk by c mm, around the door line (for rounding over the joint edges)."""
@@ -1433,7 +1438,7 @@ def keep_front(side):
         else:
             m = m - _box(Y - G2, HI, LO, Z + G2)
             if FRONT_LIP:
-                m = m - mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, FRONT_WHEEL[0] - 4000, Zb - 2000])
+                m = m - mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, FRONT_WHEEL[0] - 4000, Zb + GLASS - 2000])
             else:
                 m = m - _box(-3000.0, FRONT_WHEEL[0], -1000.0, F_FRONT_END_Z)
         return m
@@ -1442,13 +1447,13 @@ def level_cut(T, keep, sw, a, b):
     """Split the corner at the bottom of the door: the flare keeps what is above, the lip what is below. The cut
     face is closed."""
     if keep == 'above':
-        band = _box(-4000.0, FRONT_WHEEL[0], Zb, Zb + THK)
+        band = _box(-4000.0, FRONT_WHEEL[0], Zb + GLASS, Zb + GLASS + THK)
     else:                 # only round the corner, where the lip rises up the arch (not along its level top)
         band = _box(RUN_Y0 - 5.0, 3000.0, Zb - SEAM_GAP - THK, Zb - SEAM_GAP)
     T = close_cut(T, sw, a, b, band)
     m = _tris_to_manifold(T)
-    if keep == 'above':   # in front of the wheel, nothing below the bottom of the door
-        box = mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, FRONT_WHEEL[0] - 4000, Zb - 2000])
+    if keep == 'above':   # in front of the wheel, nothing below the bottom of the door (once wrapped)
+        box = mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, FRONT_WHEEL[0] - 4000, Zb + GLASS - 2000])
     else:                 # from just in front of the shut line back, nothing above SEAM_GAP under the door
         box = mf.Manifold.cube([4000, 4000, 2000]).translate([-2000, DOOR_FRONT_Y - LIP_FLUSH_AT, Zb - SEAM_GAP])
     parts = sorted((m - box).decompose(), key=lambda q: -q.volume())
@@ -1502,12 +1507,12 @@ FRONT_AXLE = FRONT_WHEEL - np.array([0.0, LIFT_F])   # where the wheels really s
 REAR_AXLE = REAR_WHEEL - np.array([0.0, LIFT_R])     # round the scan's wheel centres and do not move)
 def fit_report():
     f = dict(FIT)
-    f['cover_front'] = float(front.xb.max() + FLARE_OUT - FIT['outer_x'])     # + = flare lip outside the tyre
-    f['cover_rear'] = float(XB_R + FLARE_OUT - FIT['outer_x']) if REAR else None
+    f['cover_front'] = float(front.xb.max() + FLARE_OUT + GLASS - FIT['outer_x'])     # + = flare lip outside the tyre
+    f['cover_rear'] = float(XB_R + FLARE_OUT + GLASS - FIT['outer_x']) if REAR else None
     f['top_gap_front'] = float(front.P[:, 1].max() - (FRONT_AXLE[1] + FIT['radius']))   # opening edge over the tyre
     f['top_gap_rear'] = float(R_EDGE_Z - (REAR_AXLE[1] + FIT['radius']))
     # a rear tyre that sits out past the flare's body line passes under the top run, not behind it
-    f['rear_flare_gap'] = (float(ZU - REACH_IN - (REAR_AXLE[1] + FIT['radius']))
+    f['rear_flare_gap'] = (float(ZU - REACH_IN - GLASS - (REAR_AXLE[1] + FIT['radius']))
                            if REAR and FIT['outer_x'] > XB_R - 3.0 else None)
     f['front_wheel'] = FRONT_AXLE.tolist(); f['rear_wheel'] = REAR_AXLE.tolist()
     # the ground under each axle, for the 3D view: at the bottom of the tyres (3 mm up for the tyre's squash), so
@@ -1667,6 +1672,9 @@ if want_rear:
             items = [(f'Rear {side.lower()} piece {i+1} of {len(pieces)}', P if side == 'RIGHT' else mirror_piece(P))
                      for i, (P, _) in enumerate(pieces)]
             per_wheel[f'REAR_{side}'] = items
+if GLASS > 0 and not FIT_TEST:
+    print(f'FIBERGLASS: {GLASS:g} mm allowed for. As printed, the gap at the door line is {DOOR_GAP:g} mm, the lip sits '
+          f'{SEAM_GAP:g} mm under the door and the rear flare\'s top is {GLASS:g} mm lower; the wrap takes that up')
 _fr = fit_report()
 print(f"TYRES: {TYRE_W:.0f}/{TYRE_AR:.0f}R{RIM_D:g} on {RIM_D:g} x {RIM_W:g} ET{RIM_ET:+.0f}" +
       (f" + {SPACER:g} mm spacers" if SPACER else "") + f": {_fr['dia']:.0f} mm tall, outer sidewall "

@@ -128,6 +128,11 @@ GROUPS = [
              help='Fill the inside of each flare piece down to the body line. The slicer prints it as sparse infill, '
                   'so the pieces lie flat on their backs and need next to no supports. Clips get a pocket each, '
                   'reached from under the lip. Off = open shells, which need supports inside.'),
+        dict(name='GLASS', label='Fiberglass allowance', unit='mm', kind='slider', default=0.0, min=0, max=5, step=0.5,
+             help='If you will wrap the parts: how thick the finished layer will be, with resin, filler and paint. The '
+                  'gaps at the door and under a folded-flat bed side are printed wider by this much, so they come out '
+                  'right once wrapped. The parts keep their shape, so they end up this much bigger all round. '
+                  '0 = not wrapped.'),
         dict(name='JOINT_LEN', label='Joint length', unit='mm', kind='slider', default=20.0, min=0, max=30, step=1,
              help='Where a flare is split into printed pieces, they key together over this length so they hold still '
                   'while the glue sets. Filled pieces: a dovetail tongue on the back slides into a slot in the next '

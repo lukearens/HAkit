@@ -702,10 +702,13 @@ function updateSummary() {
   const printer = (ctlDefs.PRINTER?.options || []).find((o) => o.value === v.PRINTER)?.label || '';
   const mat = (ctlDefs.MATERIAL?.options || []).find((o) => o.value === v.MATERIAL)?.label || '';
   $('#make-summary').innerHTML = items.map(([k, label, ok]) => `<span class="chip ${v[k] && ok ? '' : 'off'}">${label}</span>`).join('') +
-    `<span class="chip">${printer} · ${mat}</span>`;
+    `<span class="chip">${printer} · ${mat}</span>` +
+    (v.GLASS > 0 ? `<span class="chip">${v.GLASS} mm fiberglass</span>` : '');
   $('#tip-support').textContent = v.SOLID
     ? 'Each piece lies flat on its back and needs few supports. The filled inside prints as sparse infill.'
     : 'Each piece is already turned to its best side, with tree supports inside the open underside.';
+  $('#tip-glass').hidden = !(v.GLASS > 0);
+  $('#tip-glass').textContent = `Fiberglass (${v.GLASS} mm allowed): glue the pieces together first, then wrap. Keep glass off the backs, the mounting tabs, the clip holes and the slot under the lip. Leave the front flare as two parts, split at the door.`;
   $('#tip-clips').textContent = !(v.CLIP_SPACING > 0) ? 'Put tape along the back of each piece, then press it onto the body.'
     : (v.SOLID ? 'Push the trim clips into their pockets from under the lip' : 'Push the trim clips into the mounting foot') +
       ', put tape along the back, then press on over holes drilled in the body.';
